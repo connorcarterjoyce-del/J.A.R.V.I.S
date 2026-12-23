@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">J.A.R.V.I.S.</string>
+    <string name="accessibility_service_description">Allows Jarvis to read visible screen elements, perform approved taps/swipes/text input, and record Teach Jarvis automation skills. Banking, wallet, password fields, and FLAG_SECURE windows are automatically excluded.</string>
+    <string name="notification_listener_label">J.A.R.V.I.S. Notification Bridge</string>
+    <string name="tile_label">Jarvis</string>
+    <string name="widget_description">OLED Arc Reactor control bar for instant voice, live vision, briefing, and Focus protocol access.</string>
+    <string name="shortcut_voice_short">Talk</string>
+    <string name="shortcut_voice_long">Talk to Jarvis</string>
+    <string name="shortcut_vision_short">Vision</string>
+    <string name="shortcut_vision_long">Open Mark VII Live Vision</string>
+    <string name="shortcut_brief_short">Briefing</string>
+    <string name="shortcut_brief_long">Run Jarvis Briefing</string>
+    <string name="shortcut_focus_short">Focus</string>
+    <string name="shortcut_focus_long">Activate Focus Protocol</string>
+    <string name="channel_voice_name">Jarvis Voice &amp; Wake Word</string>
+    <string name="channel_screen_name">Jarvis Live Screen Vision</string>
+    <string name="channel_orb_name">Jarvis Floating HUD</string>
+    <string name="channel_briefing_name">Jarvis Briefings &amp; Reminders</string>
+    <string name="action_stop">STOP</string>
+</resources>

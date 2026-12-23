@@ -1,0 +1,459 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.ai.DiagnosticsResult
+import com.example.ai.DiscoveredModel
+import com.example.automation.PermissionsSnapshot
+import com.example.core.JarvisSettings
+import com.example.core.ProactivityLevel
+import com.example.core.SirFrequency
+import com.example.core.TtsEnginePreference
+import com.example.ui.components.GlassHudCard
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.BorderCyan
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.EmeraldVerified
+import com.example.ui.theme.IceCyan
+import com.example.ui.theme.OledBlack
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+
+@Composable
+fun SystemScreen(
+    settings: JarvisSettings,
+    geminiKeyMasked: String,
+    haTokenMasked: String,
+    elevenKeyMasked: String,
+    discoveredModels: List<DiscoveredModel>,
+    discoveryStatus: String,
+    diagnostics: DiagnosticsResult?,
+    haStatus: String,
+    activeVoiceLabel: String,
+    permissions: PermissionsSnapshot,
+    onSaveGeminiKey: (String) -> Unit,
+    onSaveHaConfig: (String, String) -> Unit,
+    onTestHa: () -> Unit,
+    onSaveElevenLabs: (String, String) -> Unit,
+    onDiscoverModels: () -> Unit,
+    onRunDiagnostics: () -> Unit,
+    onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
+    onTestVoice: () -> Unit,
+    onToggleOrbService: (Boolean) -> Unit,
+    onToggleWakeWordService: (Boolean) -> Unit,
+    onOpenSettingsPanel: (String) -> Unit,
+    onRequestRuntimePermissions: () -> Unit
+) {
+    var geminiInput by remember { mutableStateOf("") }
+    var haUrlInput by remember(settings.homeAssistantUrl) { mutableStateOf(settings.homeAssistantUrl) }
+    var haTokenInput by remember { mutableStateOf("") }
+    var elevenKeyInput by remember { mutableStateOf("") }
+    var elevenVoiceInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
+    var cityInput by remember(settings.fallbackWeatherCity) { mutableStateOf(settings.fallbackWeatherCity) }
+    var excludedInput by remember(settings.extraExcludedPackages) { mutableStateOf(settings.extraExcludedPackages) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OledBlack),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Encrypted Key Vault
+        item(key = "vault") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Encrypted Key Vault (AES-256-GCM)", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                Text("Gemini: $geminiKeyMasked", style = MaterialTheme.typography.labelSmall, color = IceCyan, modifier = Modifier.padding(top = 4.dp))
+                OutlinedTextField(
+                    value = geminiInput,
+                    onValueChange = { geminiInput = it },
+                    label = { Text("Update Gemini API Key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("system_gemini_key_input")
+                )
+                Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveGeminiKey(geminiInput)
+                            geminiInput = ""
+                        },
+                        enabled = geminiInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("SAVE KEY", style = MaterialTheme.typography.labelSmall) }
+                    OutlinedButton(
+                        onClick = onDiscoverModels,
+                        border = BorderStroke(1.dp, ElectricCyan),
+                        modifier = Modifier.weight(1f).testTag("discover_models_btn")
+                    ) { Text("DISCOVER MODELS", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
+
+        // Dynamic Model Discovery & Diagnostics
+        item(key = "models") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Dynamic Model Discovery (v1beta/models)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                if (discoveryStatus.isNotBlank()) {
+                    Text(discoveryStatus, style = MaterialTheme.typography.bodySmall, color = IceCyan, modifier = Modifier.padding(top = 4.dp))
+                }
+                Text("Text Model: ${settings.preferredTextModelId.ifBlank { "None selected" }}", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified, modifier = Modifier.padding(top = 6.dp))
+                Text("Live Model: ${settings.preferredLiveModelId.ifBlank { "None selected" }}", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified)
+
+                if (discoveredModels.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    discoveredModels.take(12).forEach { model ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(model.id, style = MaterialTheme.typography.labelSmall, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    model.capabilities.take(3).forEach { cap ->
+                                        StatusPill(cap.badge, if (cap.badge == "LIVE") EmeraldVerified else ElectricCyan, showDot = false)
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 3.dp)) {
+                                if (model.supportsGenerateContent) {
+                                    OutlinedButton(
+                                        onClick = { onUpdateSettings { it.copy(preferredTextModelId = model.id) } },
+                                        border = BorderStroke(1.dp, if (settings.preferredTextModelId == model.id) EmeraldVerified else BorderCyan)
+                                    ) { Text("USE TEXT", style = MaterialTheme.typography.labelSmall) }
+                                }
+                                if (model.supportsLive) {
+                                    OutlinedButton(
+                                        onClick = { onUpdateSettings { it.copy(preferredLiveModelId = model.id) } },
+                                        border = BorderStroke(1.dp, if (settings.preferredLiveModelId == model.id) EmeraldVerified else BorderCyan)
+                                    ) { Text("USE LIVE", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onRunDiagnostics,
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                    modifier = Modifier.fillMaxWidth().testTag("run_diagnostics_btn")
+                ) { Text("RUN CONNECTION DIAGNOSTICS", style = MaterialTheme.typography.labelLarge) }
+
+                diagnostics?.let { d ->
+                    Spacer(Modifier.height(8.dp))
+                    StatusPill(
+                        "HTTP ${d.httpCode} • ${d.latencyMs}ms • ${if (d.success) "NOMINAL" else "ERROR"}",
+                        if (d.success) EmeraldVerified else CrimsonAlert
+                    )
+                    Text(
+                        if (d.success) d.sampleResponse else d.errorDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (d.success) TextPrimary else CrimsonAlert,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Voice, Personality & Quiet Hours
+        item(key = "voice_personality") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Voice & Personality", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                Text(activeVoiceLabel, style = MaterialTheme.typography.labelSmall, color = IceCyan, modifier = Modifier.padding(top = 4.dp))
+
+                Text("British Wit Level: ${(settings.witLevel * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.padding(top = 8.dp))
+                Slider(value = settings.witLevel, onValueChange = { v -> onUpdateSettings { it.copy(witLevel = v) } })
+
+                Text("\"Sir\" Frequency", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SirFrequency.entries.forEach { freq ->
+                        FilterChip(
+                            selected = settings.sirFrequency == freq,
+                            onClick = { onUpdateSettings { it.copy(sirFrequency = freq) } },
+                            label = { Text(freq.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Text("TTS Engine", style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.padding(top = 6.dp))
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TtsEnginePreference.entries.forEach { eng ->
+                        FilterChip(
+                            selected = settings.ttsEngine == eng,
+                            onClick = { onUpdateSettings { it.copy(ttsEngine = eng) } },
+                            label = { Text(eng.name, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Text("ElevenLabs Key: $elevenKeyMasked", style = MaterialTheme.typography.labelSmall, color = TextMuted, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(
+                    value = elevenKeyInput,
+                    onValueChange = { elevenKeyInput = it },
+                    label = { Text("ElevenLabs API Key (optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = elevenVoiceInput,
+                    onValueChange = { elevenVoiceInput = it },
+                    label = { Text("ElevenLabs Voice ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveElevenLabs(elevenKeyInput, elevenVoiceInput)
+                            elevenKeyInput = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("SAVE VOICE", style = MaterialTheme.typography.labelSmall) }
+                    Button(
+                        onClick = onTestVoice,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldVerified, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("TEST SPEECH", style = MaterialTheme.typography.labelSmall) }
+                }
+
+                ToggleRow("Quiet Hours (soften TTS)", settings.quietHoursEnabled) { en ->
+                    onUpdateSettings { it.copy(quietHoursEnabled = en) }
+                }
+                Text("Proactivity", style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.padding(top = 6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProactivityLevel.entries.forEach { lvl ->
+                        FilterChip(
+                            selected = settings.proactivityLevel == lvl,
+                            onClick = { onUpdateSettings { it.copy(proactivityLevel = lvl) } },
+                            label = { Text(lvl.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Immersion, Safety & Automation
+        item(key = "immersion") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Immersion, Safety & Weather", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                ToggleRow("Live Google Search Grounding", settings.webSearchGroundingEnabled) { en ->
+                    onUpdateSettings { it.copy(webSearchGroundingEnabled = en) }
+                }
+                ToggleRow("Confirm Settings Changes", settings.confirmSettingsChanges) { en ->
+                    onUpdateSettings { it.copy(confirmSettingsChanges = en) }
+                }
+                ToggleRow("Confirm Sensitive Smart Home", settings.confirmSensitiveHomeAssistant) { en ->
+                    onUpdateSettings { it.copy(confirmSensitiveHomeAssistant = en) }
+                }
+                ToggleRow("Screen-Edge Bezel Glow", settings.bezelGlowEnabled) { en ->
+                    onUpdateSettings { it.copy(bezelGlowEnabled = en) }
+                }
+                ToggleRow("Sci-Fi Audio Cues & Haptics", settings.soundEffectsEnabled) { en ->
+                    onUpdateSettings { it.copy(soundEffectsEnabled = en) }
+                }
+                ToggleRow("Floating Holographic Orb", settings.floatingOrbEnabled) { en ->
+                    onToggleOrbService(en)
+                }
+                ToggleRow("Background Wake-Word (\"Hey Jarvis\")", settings.wakeWordEnabled) { en ->
+                    onToggleWakeWordService(en)
+                }
+                OutlinedTextField(
+                    value = cityInput,
+                    onValueChange = { cityInput = it },
+                    label = { Text("Fallback Weather City (Open-Meteo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                OutlinedTextField(
+                    value = excludedInput,
+                    onValueChange = { excludedInput = it },
+                    label = { Text("Extra Excluded Packages (comma separated)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                OutlinedButton(
+                    onClick = { onUpdateSettings { it.copy(fallbackWeatherCity = cityInput, extraExcludedPackages = excludedInput) } },
+                    modifier = Modifier.padding(top = 6.dp)
+                ) { Text("SAVE CONTEXT & PRIVACY", style = MaterialTheme.typography.labelSmall) }
+            }
+        }
+
+        // Home Assistant
+        item(key = "home_assistant") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Home Assistant REST", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                Text("Token: $haTokenMasked", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                OutlinedTextField(
+                    value = haUrlInput,
+                    onValueChange = { haUrlInput = it },
+                    label = { Text("Base URL (e.g. http://homeassistant.local:8123)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                OutlinedTextField(
+                    value = haTokenInput,
+                    onValueChange = { haTokenInput = it },
+                    label = { Text("Long-Lived Access Token") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveHaConfig(haUrlInput, haTokenInput)
+                            haTokenInput = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("SAVE HA", style = MaterialTheme.typography.labelSmall) }
+                    Button(
+                        onClick = onTestHa,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("TEST HA", style = MaterialTheme.typography.labelSmall) }
+                }
+                if (haStatus.isNotBlank()) {
+                    Text(haStatus, style = MaterialTheme.typography.bodySmall, color = IceCyan, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+
+        // Galaxy S25 Ultra / Routines / NFC & Permissions Hub
+        item(key = "permissions_hub") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Permissions Hub & Galaxy S25 Ultra Hooks", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                val itemsList = listOf(
+                    "Microphone" to permissions.microphone,
+                    "Camera" to permissions.camera,
+                    "Notifications" to permissions.notifications,
+                    "Contacts" to permissions.contacts,
+                    "Calendar" to permissions.calendarRead,
+                    "Bluetooth" to permissions.bluetoothConnect,
+                    "Accessibility" to permissions.accessibility,
+                    "Notif Listener" to permissions.notificationListener,
+                    "Overlay Orb" to permissions.overlay,
+                    "Write Settings" to permissions.writeSettings,
+                    "DND Policy" to permissions.dndPolicy
+                )
+                itemsList.chunked(3).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        row.forEach { (name, ok) ->
+                            StatusPill(
+                                label = "${name.take(9)} ${if (ok) "OK" else "NO"}",
+                                color = if (ok) EmeraldVerified else AmberWarning,
+                                showDot = false
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onRequestRuntimePermissions,
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("REQUEST RUNTIME PERMISSIONS", style = MaterialTheme.typography.labelSmall) }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { onOpenSettingsPanel("ACCESSIBILITY") }, modifier = Modifier.weight(1f)) {
+                        Text("A11Y", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = { onOpenSettingsPanel("NOTIFICATIONS") }, modifier = Modifier.weight(1f)) {
+                        Text("NOTIF LISTENER", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = { onOpenSettingsPanel("OVERLAY") }, modifier = Modifier.weight(1f)) {
+                        Text("OVERLAY", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    OutlinedButton(onClick = { onOpenSettingsPanel("WRITE_SETTINGS") }, modifier = Modifier.weight(1f)) {
+                        Text("WRITE SET", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = { onOpenSettingsPanel("ASSISTANT") }, modifier = Modifier.weight(1f)) {
+                        Text("DEFAULT ASST", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Text(
+                    "Deep links for Samsung Modes & Routines / NFC:\njarvis://voice • jarvis://vision • jarvis://briefing • jarvis://protocol?name=focus • jarvis://command?q=...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
+        }
+
+        // Transparent Android Platform Restrictions Card
+        item(key = "restrictions_card") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp), borderColor = AmberWarning.copy(alpha = 0.6f)) {
+                Text("Android Platform Restrictions (Transparency)", style = MaterialTheme.typography.titleSmall, color = AmberWarning)
+                Text(
+                    "• Background wake-word requires a visible foreground microphone notification; OEM battery policies may restrict screen-off hotwording.\n" +
+                        "• Protected screens (banking, wallet, passwords, FLAG_SECURE) are strictly redacted and never logged or sent to cloud vision.\n" +
+                        "• On Android 14–16 sideloaded APKs, enabling Accessibility may require tapping 'Allow restricted settings' in App Info first.\n" +
+                        "• Direct calls, message drafts, note deletion, and sensitive smart-home locks/alarms always pause for explicit approval.\n" +
+                        "• MediaProjection live screen sharing requires system consent once per session.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

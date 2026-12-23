@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="oled_black">#FF000000</color>
+    <color name="abyss_navy">#FF050A14</color>
+    <color name="deep_panel">#FF0A1220</color>
+    <color name="electric_cyan">#FF00D4FF</color>
+    <color name="ice_cyan">#FF7CEBFF</color>
+    <color name="emerald_ok">#FF00E5A0</color>
+    <color name="amber_warn">#FFFFB020</color>
+    <color name="crimson_err">#FFFF4D6A</color>
+    <color name="text_primary">#FFEAF6FF</color>
+    <color name="text_muted">#FF7D95B0</color>
+</resources>
