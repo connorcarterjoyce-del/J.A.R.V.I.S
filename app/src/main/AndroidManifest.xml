@@ -5,6 +5,7 @@
     <!-- Network & AI -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Hardware & Audio / Vision -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -174,6 +175,22 @@
         <receiver
             android:name=".system.BriefingAlarmReceiver"
             android:exported="false" />
+
+        <!-- Inline Done / Snooze 15m Actions for Reminders -->
+        <receiver
+            android:name=".system.ReminderActionReceiver"
+            android:exported="false" />
+
+        <!-- Boot, Charger & Bluetooth Auto-Protocol Triggers -->
+        <receiver
+            android:name=".system.ContextTriggerReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
 
         <!-- OLED Arc Reactor Home Screen Widget -->
         <receiver

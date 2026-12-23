@@ -77,7 +77,11 @@ fun SystemScreen(
     onToggleOrbService: (Boolean) -> Unit,
     onToggleWakeWordService: (Boolean) -> Unit,
     onOpenSettingsPanel: (String) -> Unit,
-    onRequestRuntimePermissions: () -> Unit
+    onRequestRuntimePermissions: () -> Unit,
+    backupStatus: String = "",
+    onExportEncryptedBackup: (String) -> Unit = {},
+    onImportEncryptedBackup: (String) -> Unit = {},
+    onRunTriggersNow: () -> Unit = {}
 ) {
     var geminiInput by remember { mutableStateOf("") }
     var haUrlInput by remember(settings.homeAssistantUrl) { mutableStateOf(settings.homeAssistantUrl) }
@@ -285,6 +289,9 @@ fun SystemScreen(
                 ToggleRow("Confirm Sensitive Smart Home", settings.confirmSensitiveHomeAssistant) { en ->
                     onUpdateSettings { it.copy(confirmSensitiveHomeAssistant = en) }
                 }
+                ToggleRow("Biometric Gate for High-Risk Actions", settings.requireBiometricForSensitive) { en ->
+                    onUpdateSettings { it.copy(requireBiometricForSensitive = en) }
+                }
                 ToggleRow("Screen-Edge Bezel Glow", settings.bezelGlowEnabled) { en ->
                     onUpdateSettings { it.copy(bezelGlowEnabled = en) }
                 }
@@ -296,6 +303,12 @@ fun SystemScreen(
                 }
                 ToggleRow("Background Wake-Word (\"Hey Jarvis\")", settings.wakeWordEnabled) { en ->
                     onToggleWakeWordService(en)
+                }
+                ToggleRow("Stream Replies Word-by-Word (SSE)", settings.streamingEnabled) { en ->
+                    onUpdateSettings { it.copy(streamingEnabled = en) }
+                }
+                ToggleRow("Calendar Meeting Auto-DND", settings.calendarAutoDndEnabled) { en ->
+                    onUpdateSettings { it.copy(calendarAutoDndEnabled = en) }
                 }
                 OutlinedTextField(
                     value = cityInput,
@@ -315,6 +328,112 @@ fun SystemScreen(
                     onClick = { onUpdateSettings { it.copy(fallbackWeatherCity = cityInput, extraExcludedPackages = excludedInput) } },
                     modifier = Modifier.padding(top = 6.dp)
                 ) { Text("SAVE CONTEXT & PRIVACY", style = MaterialTheme.typography.labelSmall) }
+            }
+        }
+
+        // Scheduled Briefings & Automatic Context Triggers
+        item(key = "context_triggers") {
+            var btDeviceInput by remember(settings.autoDriveBluetoothName) { mutableStateOf(settings.autoDriveBluetoothName) }
+            var morningTimeInput by remember(settings.morningBriefHour, settings.morningBriefMinute) {
+                mutableStateOf("%02d:%02d".format(settings.morningBriefHour, settings.morningBriefMinute))
+            }
+            var eveningTimeInput by remember(settings.eveningBriefHour, settings.eveningBriefMinute) {
+                mutableStateOf("%02d:%02d".format(settings.eveningBriefHour, settings.eveningBriefMinute))
+            }
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Scheduled Briefings & Auto Triggers", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                ToggleRow("Daily Morning Briefing Alarm", settings.morningBriefEnabled) { en ->
+                    onUpdateSettings { it.copy(morningBriefEnabled = en) }
+                }
+                OutlinedTextField(
+                    value = morningTimeInput,
+                    onValueChange = { morningTimeInput = it },
+                    label = { Text("Morning Time (HH:MM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ToggleRow("Daily Evening Summary Alarm", settings.eveningBriefEnabled) { en ->
+                    onUpdateSettings { it.copy(eveningBriefEnabled = en) }
+                }
+                OutlinedTextField(
+                    value = eveningTimeInput,
+                    onValueChange = { eveningTimeInput = it },
+                    label = { Text("Evening Time (HH:MM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ToggleRow("Auto Desk HUD When Charging", settings.autoDeskHudOnCharge) { en ->
+                    onUpdateSettings { it.copy(autoDeskHudOnCharge = en) }
+                }
+                OutlinedTextField(
+                    value = btDeviceInput,
+                    onValueChange = { btDeviceInput = it },
+                    label = { Text("Car Bluetooth Name (auto-run Driving)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+                Button(
+                    onClick = {
+                        val mParts = morningTimeInput.split(":")
+                        val eParts = eveningTimeInput.split(":")
+                        val mh = mParts.getOrNull(0)?.toIntOrNull() ?: settings.morningBriefHour
+                        val mm = mParts.getOrNull(1)?.toIntOrNull() ?: settings.morningBriefMinute
+                        val eh = eParts.getOrNull(0)?.toIntOrNull() ?: settings.eveningBriefHour
+                        val em = eParts.getOrNull(1)?.toIntOrNull() ?: settings.eveningBriefMinute
+                        onUpdateSettings {
+                            it.copy(
+                                morningBriefHour = mh.coerceIn(0, 23),
+                                morningBriefMinute = mm.coerceIn(0, 59),
+                                eveningBriefHour = eh.coerceIn(0, 23),
+                                eveningBriefMinute = em.coerceIn(0, 59),
+                                autoDriveBluetoothName = btDeviceInput.trim()
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("SAVE & ARM TRIGGERS", style = MaterialTheme.typography.labelSmall) }
+                OutlinedButton(
+                    onClick = onRunTriggersNow,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) { Text("CHECK WI-FI / PLACE / CALENDAR DND NOW", style = MaterialTheme.typography.labelSmall) }
+            }
+        }
+
+        // Encrypted Backup & Restore (AES-256-GCM)
+        item(key = "encrypted_backup") {
+            var passphrase by remember { mutableStateOf("") }
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp), borderColor = EmeraldVerified.copy(alpha = 0.5f)) {
+                Text("Encrypted Backup & Restore", style = MaterialTheme.typography.titleMedium, color = EmeraldVerified)
+                Text(
+                    "Exports memories, notes, skills, habits, expenses, triggers, and protocols sealed with AES-256-GCM + PBKDF2.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Backup Passphrase (min 6 chars)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("backup_passphrase_input")
+                )
+                Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onExportEncryptedBackup(passphrase) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f).testTag("btn_export_backup")
+                    ) { Text("EXPORT BACKUP", style = MaterialTheme.typography.labelSmall) }
+                    OutlinedButton(
+                        onClick = { onImportEncryptedBackup(passphrase) },
+                        border = BorderStroke(1.dp, EmeraldVerified),
+                        modifier = Modifier.weight(1f).testTag("btn_import_backup")
+                    ) { Text("RESTORE FILE", style = MaterialTheme.typography.labelSmall) }
+                }
+                if (backupStatus.isNotBlank()) {
+                    Text(backupStatus, style = MaterialTheme.typography.bodySmall, color = IceCyan, modifier = Modifier.padding(top = 6.dp))
+                }
             }
         }
 

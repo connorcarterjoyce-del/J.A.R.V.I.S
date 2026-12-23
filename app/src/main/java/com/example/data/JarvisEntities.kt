@@ -51,6 +51,7 @@ data class ScheduledTaskEntity(
     val detail: String = "",
     val triggerAtMillis: Long,
     val kind: String = "REMINDER", // REMINDER, MORNING_BRIEF, EVENING_SUMMARY
+    val repeatRule: String = "NONE", // NONE, DAILY, WEEKLY, WEEKDAYS
     val completed: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -94,5 +95,56 @@ data class SkillEntity(
     val targetPackage: String = "",
     val stepsJson: String,
     val useCount: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "habits")
+data class HabitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val targetPerDay: Int = 1,
+    val doneToday: Int = 0,
+    val streak: Int = 0,
+    val lastCompletedDate: String = "", // yyyy-MM-dd
+    val totalCompletions: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "expenses")
+data class ExpenseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val amount: Double,
+    val currency: String = "GBP",
+    val category: String = "General",
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "voice_memos")
+data class VoiceMemoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val filePath: String,
+    val durationSec: Int = 0,
+    val transcript: String = "",
+    val summary: String = "",
+    val actionItems: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "place_triggers")
+data class PlaceTriggerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val triggerType: String = "PLACE", // PLACE or WIFI
+    val wifiSsid: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val radiusMeters: Int = 150,
+    val actionMessage: String = "",
+    val protocolName: String = "",
+    val enabled: Boolean = true,
+    val lastTriggeredAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )

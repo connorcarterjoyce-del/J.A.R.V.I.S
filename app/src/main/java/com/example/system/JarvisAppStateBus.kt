@@ -1,6 +1,7 @@
 package com.example.system
 
 import com.example.ai.ConfirmationRequest
+import com.example.ai.VisionCallout
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,6 +23,8 @@ sealed interface JarvisExternalEvent {
     data object EmergencyStop : JarvisExternalEvent
     data class ResolveConfirmation(val id: String, val approved: Boolean) : JarvisExternalEvent
     data object StopScreenCapture : JarvisExternalEvent
+    data object OpenDeskHud : JarvisExternalEvent
+    data object OpenDrivingHud : JarvisExternalEvent
     data class WakeWordDetected(val phrase: String) : JarvisExternalEvent
 }
 
@@ -45,6 +48,9 @@ object JarvisAppStateBus {
     private val _wakeWordServiceActive = MutableStateFlow(false)
     val wakeWordServiceActive: StateFlow<Boolean> = _wakeWordServiceActive.asStateFlow()
 
+    private val _visionCallouts = MutableStateFlow<List<VisionCallout>>(emptyList())
+    val visionCallouts: StateFlow<List<VisionCallout>> = _visionCallouts.asStateFlow()
+
     private val _events = MutableSharedFlow<JarvisExternalEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<JarvisExternalEvent> = _events.asSharedFlow()
 
@@ -66,6 +72,16 @@ object JarvisAppStateBus {
 
     fun setWakeWordActive(active: Boolean) {
         _wakeWordServiceActive.value = active
+    }
+
+    fun addVisionCallout(callout: VisionCallout) {
+        val now = System.currentTimeMillis()
+        val kept = _visionCallouts.value.filterNot { it.isExpired(now) }.takeLast(5)
+        _visionCallouts.value = kept + callout
+    }
+
+    fun clearVisionCallouts() {
+        _visionCallouts.value = emptyList()
     }
 
     fun emit(event: JarvisExternalEvent) {

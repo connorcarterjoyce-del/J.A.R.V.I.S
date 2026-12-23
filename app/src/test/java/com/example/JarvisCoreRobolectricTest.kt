@@ -52,6 +52,10 @@ class JarvisCoreRobolectricTest {
         assertTrue(declaredNames.contains("home_assistant_list_entities"))
         assertTrue(declaredNames.contains("home_assistant_control"))
         assertTrue(declaredNames.contains("activate_protocol"))
+        assertEquals(60, JarvisToolDeclarations.ALL_TOOL_NAMES.size)
+        com.example.automation.SmartUtilitiesExecutor.HANDLED_TOOLS.forEach { tool ->
+            assertTrue("Missing tool declaration: $tool", declaredNames.contains(tool))
+        }
         assertEquals(JarvisToolDeclarations.ALL_TOOL_NAMES.toSet(), declaredNames)
     }
 
@@ -153,5 +157,182 @@ class JarvisCoreRobolectricTest {
             "User prefers strong coffee and dark OLED mode"
         )
         assertTrue(sim > 0.99)
+    }
+
+    @Test
+    fun `vision callout clamps coordinates and parses json array`() {
+        val clamped = com.example.ai.VisionCallout.fromCoordinates(1.8, -0.4, "USB Port")
+        assertEquals(0.95f, clamped.xNorm, 0.001f)
+        assertEquals(0.05f, clamped.yNorm, 0.001f)
+        assertEquals("USB Port", clamped.label)
+
+        val parsed = com.example.ai.VisionCallout.parseFromJsonArray(
+            """[{"x": 0.4, "y": 0.6, "label": "POWER BTN"}]"""
+        )
+        assertEquals(1, parsed.size)
+        assertEquals("POWER BTN", parsed.first().label)
+    }
+
+    @Test
+    fun `memory consolidator extracts structured memories from markdown fenced json`() {
+        val raw = """
+            ```json
+            [
+              {"category":"Preference","content":"User prefers metric units and 24-hour clock.","tags":"units,clock"}
+            ]
+            ```
+        """.trimIndent()
+        val list = com.example.ai.MemoryConsolidator.parseExtractedMemories(raw)
+        assertEquals(1, list.size)
+        assertEquals("Preference", list.first().category)
+        assertTrue(list.first().content.contains("metric"))
+    }
+
+    @Test
+    fun `briefing scheduler computes next future trigger time`() {
+        val now = 1_700_000_000_000L
+        val next = com.example.system.BriefingScheduler.nextTriggerMillis(7, 30, now)
+        assertTrue(next > now)
+        assertTrue((next - now) <= 24L * 60L * 60L * 1000L)
+    }
+
+    @Test
+    fun `math evaluator handles operators functions unicode and errors`() {
+        assertEquals(42.0, com.example.automation.MathEvaluator.evaluate("sqrt(144) + 15 * 2").getOrThrow(), 1e-6)
+        assertEquals(225.0, com.example.automation.MathEvaluator.evaluate("(10 + 5)^2").getOrThrow(), 1e-6)
+        assertEquals(6.0, com.example.automation.MathEvaluator.evaluate("2 × 3").getOrThrow(), 1e-6)
+        assertEquals(4.0, com.example.automation.MathEvaluator.evaluate("12 ÷ 3").getOrThrow(), 1e-6)
+        assertTrue(com.example.automation.MathEvaluator.evaluate("10 / 0").isFailure)
+    }
+
+    @Test
+    fun `smart utilities validate http urls and strip html safely`() {
+        assertTrue(com.example.automation.SmartUtilitiesExecutor.isSafeHttpUrl("https://example.com/article"))
+        assertTrue(com.example.automation.SmartUtilitiesExecutor.isSafeHttpUrl("http://example.com"))
+        assertFalse(com.example.automation.SmartUtilitiesExecutor.isSafeHttpUrl("javascript:alert(1)"))
+        assertFalse(com.example.automation.SmartUtilitiesExecutor.isSafeHttpUrl("file:///etc/passwd"))
+        assertFalse(com.example.automation.SmartUtilitiesExecutor.isSafeHttpUrl("intent://evil#Intent;end"))
+
+        val html = "<html><head><style>.x{color:red}</style><script>alert(1)</script></head><body><h1>Hello &amp; Welcome</h1><p>Test &#39;ok&#39;</p></body></html>"
+        val cleaned = com.example.automation.SmartUtilitiesExecutor.stripHtmlToText(html)
+        assertFalse(cleaned.contains("alert"))
+        assertFalse(cleaned.contains("color:red"))
+        assertEquals("Hello & Welcome Test 'ok'", cleaned)
+    }
+
+    @Test
+    fun `specialist router handles new smart utility queries`() {
+        assertEquals(SpecialistMode.SYSTEM_DIAGNOSTICS, SpecialistRouter.classify("Check free RAM and storage"))
+        assertEquals(SpecialistMode.SYSTEM_DIAGNOSTICS, SpecialistRouter.classify("How much memory free do I have?"))
+        assertEquals(SpecialistMode.PHONE_CONTROL, SpecialistRouter.classify("Where did I park my car?"))
+        assertEquals(SpecialistMode.PHONE_CONTROL, SpecialistRouter.classify("Toggle DND mode"))
+        assertEquals(SpecialistMode.RESEARCH, SpecialistRouter.classify("Convert 50 GBP to USD"))
+        assertEquals(SpecialistMode.RESEARCH, SpecialistRouter.classify("Define serendipity"))
+        assertEquals(SpecialistMode.RESEARCH, SpecialistRouter.classify("Show me the 7-day forecast"))
+    }
+
+    @Test
+    fun `unit converter handles length mass temperature speed and data accurately`() {
+        assertEquals(1.609344, com.example.automation.UnitConverter.convert(1.0, "mile", "km").getOrThrow(), 1e-6)
+        assertEquals(212.0, com.example.automation.UnitConverter.convert(100.0, "C", "F").getOrThrow(), 1e-4)
+        assertEquals(273.15, com.example.automation.UnitConverter.convert(0.0, "celsius", "kelvin").getOrThrow(), 1e-4)
+        assertEquals(2.2046226, com.example.automation.UnitConverter.convert(1.0, "kg", "lbs").getOrThrow(), 1e-5)
+        assertEquals(1024.0, com.example.automation.UnitConverter.convert(1.0, "GB", "MB").getOrThrow(), 1e-4)
+        assertTrue(com.example.automation.UnitConverter.convert(1.0, "kg", "km").isFailure)
+    }
+
+    @Test
+    fun `world clock resolves major cities and iana zones`() {
+        val fixedNow = 1_700_000_000_000L
+        val london = com.example.automation.WorldClockEngine.formatCityTime("London", fixedNow)
+        val tokyo = com.example.automation.WorldClockEngine.formatCityTime("Tokyo", fixedNow)
+        assertNotNull(london)
+        assertNotNull(tokyo)
+        assertTrue(london!!.startsWith("London:"))
+        assertTrue(tokyo!!.startsWith("Tokyo:"))
+        assertTrue(com.example.automation.WorldClockEngine.resolveTimeZone("America/New_York") != null)
+    }
+
+    @Test
+    fun `offline command engine handles local commands and math and conversions`() {
+        val calc = com.example.automation.OfflineCommandEngine.tryMatch("calc 12 * 5 + 3")
+        assertNotNull(calc?.directReply)
+        assertTrue(calc!!.directReply!!.contains("63"))
+
+        val conv = com.example.automation.OfflineCommandEngine.tryMatch("convert 10 km to miles")
+        assertNotNull(conv?.directReply)
+        assertTrue(conv!!.directReply!!.contains("6.2137"))
+
+        val clock = com.example.automation.OfflineCommandEngine.tryMatch("what time is it in Tokyo")
+        assertNotNull(clock?.directReply)
+        assertTrue(clock!!.directReply!!.contains("Tokyo:"))
+
+        val torch = com.example.automation.OfflineCommandEngine.tryMatch("turn on flashlight")
+        assertEquals("set_flashlight", torch?.toolCall?.name)
+
+        val dnd = com.example.automation.OfflineCommandEngine.tryMatch("enable dnd")
+        assertEquals("toggle_dnd", dnd?.toolCall?.name)
+
+        val play = com.example.automation.OfflineCommandEngine.tryMatch("play lo-fi beats")
+        assertEquals("play_media", play?.toolCall?.name)
+    }
+
+    @Test
+    fun `inbox triage prioritizes urgent action info and low items`() {
+        val notes = listOf(
+            com.example.data.NotificationEntity(1, "com.news", "News", "Digest", "Weekly newsletter unsubscribe"),
+            com.example.data.NotificationEntity(2, "com.chat", "Chat", "Alex", "Can you please confirm tomorrow meeting?"),
+            com.example.data.NotificationEntity(3, "com.mail", "Mail", "Ops", "URGENT security alert on account")
+        )
+        val triaged = com.example.automation.InboxTriageEngine.triage(notes, emptyList())
+        assertEquals(3, triaged.size)
+        assertEquals("URGENT", triaged[0].priority)
+        assertEquals("ACTION", triaged[1].priority)
+        assertEquals("LOW", triaged[2].priority)
+    }
+
+    @Test
+    fun `encrypted backup manager round trips aes-256-gcm and rejects wrong passphrase`() {
+        val secretJson = """{"memories":[{"content":"Prefers Earl Grey"}],"protocolsJson":"[]"}"""
+        val encrypted = com.example.core.EncryptedBackupManager.encrypt(secretJson, "correct-horse-99")
+        assertFalse(encrypted.contains("Earl Grey"))
+
+        val restored = com.example.core.EncryptedBackupManager.decrypt(encrypted, "correct-horse-99")
+        assertTrue(restored.isSuccess)
+        assertEquals(secretJson, restored.getOrThrow())
+
+        val bad = com.example.core.EncryptedBackupManager.decrypt(encrypted, "wrong-passphrase")
+        assertTrue(bad.isFailure)
+    }
+
+    @Test
+    fun `recurring reminder scheduler computes daily weekly and weekday skips`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.FRIDAY, 25, 9, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val fridayMs = cal.timeInMillis
+
+        val daily = com.example.system.BriefingAlarmReceiver.nextOccurrenceMillis(fridayMs, "DAILY")!!
+        assertEquals(24L * 60 * 60 * 1000, daily - fridayMs)
+
+        val weekly = com.example.system.BriefingAlarmReceiver.nextOccurrenceMillis(fridayMs, "WEEKLY")!!
+        assertEquals(7L * 24 * 60 * 60 * 1000, weekly - fridayMs)
+
+        val weekday = com.example.system.BriefingAlarmReceiver.nextOccurrenceMillis(fridayMs, "WEEKDAYS")!!
+        val nextCal = java.util.Calendar.getInstance().apply { timeInMillis = weekday }
+        assertEquals(java.util.Calendar.MONDAY, nextCal.get(java.util.Calendar.DAY_OF_WEEK))
+        assertEquals(null, com.example.system.BriefingAlarmReceiver.nextOccurrenceMillis(fridayMs, "NONE"))
+    }
+
+    @Test
+    fun `specialist router routes new personal assistant capabilities`() {
+        assertEquals(SpecialistMode.COMMUNICATIONS, SpecialistRouter.classify("Triage my inbox notifications"))
+        assertEquals(SpecialistMode.SCHEDULING, SpecialistRouter.classify("What is the time in Tokyo?"))
+        assertEquals(SpecialistMode.PHONE_CONTROL, SpecialistRouter.classify("Play jazz music"))
+        assertEquals(SpecialistMode.PHONE_CONTROL, SpecialistRouter.classify("Add a WiFi trigger for home"))
+        assertEquals(SpecialistMode.TASK_PLANNING, SpecialistRouter.classify("Check my habit streak"))
+        assertEquals(SpecialistMode.TASK_PLANNING, SpecialistRouter.classify("Log expense coffee 4.50"))
+        assertEquals(SpecialistMode.TASK_PLANNING, SpecialistRouter.classify("Show my voice memo list"))
     }
 }

@@ -21,13 +21,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,9 +101,16 @@ fun CoreScreen(
     onToggleLoopPause: () -> Unit,
     onEmergencyStop: () -> Unit,
     onResolveConfirmation: (String, Boolean) -> Unit,
-    onQuickVoiceDictate: () -> Unit
+    onQuickVoiceDictate: () -> Unit,
+    onOpenDeskHud: () -> Unit = {},
+    onOpenDrivingHud: () -> Unit = {},
+    pendingAttachmentName: String? = null,
+    onPickPhoto: () -> Unit = {},
+    onPickDocument: () -> Unit = {},
+    onClearAttachment: () -> Unit = {}
 ) {
     var input by remember { mutableStateOf("") }
+    var showAttachMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -152,7 +163,25 @@ fun CoreScreen(
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     StatusPill(label = statusLine.take(22), color = coreAccent)
-                    StatusPill(label = activeSpecialist.label.uppercase(), color = IceCyan, showDot = false)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onOpenDeskHud,
+                            shape = RoundedCornerShape(50),
+                            color = AbyssNavy,
+                            border = BorderStroke(1.dp, BorderCyan.copy(alpha = 0.6f))
+                        ) {
+                            Text("DESK", style = MaterialTheme.typography.labelSmall, color = IceCyan, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
+                        Surface(
+                            onClick = onOpenDrivingHud,
+                            shape = RoundedCornerShape(50),
+                            color = AbyssNavy,
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.6f))
+                        ) {
+                            Text("DRIVE", style = MaterialTheme.typography.labelSmall, color = AmberWarning, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
+                        StatusPill(label = activeSpecialist.label.take(10).uppercase(), color = IceCyan, showDot = false)
+                    }
                 }
             }
 
@@ -358,14 +387,63 @@ fun CoreScreen(
                 }
             }
 
+            // Pending Attachment Chip
+            if (pendingAttachmentName != null) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ElectricCyan.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null, tint = IceCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(pendingAttachmentName.take(28), style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                        IconButton(onClick = onClearAttachment) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove attachment", tint = AmberWarning, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
             // Bottom Command Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Box {
+                    IconButton(
+                        onClick = { showAttachMenu = true },
+                        modifier = Modifier.testTag("cmd_attach_btn")
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = "Attach photo or document", tint = IceCyan)
+                    }
+                    DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Attach Photo / Receipt") },
+                            onClick = {
+                                showAttachMenu = false
+                                onPickPhoto()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Attach PDF / Document") },
+                            onClick = {
+                                showAttachMenu = false
+                                onPickDocument()
+                            }
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onQuickVoiceDictate,
                     modifier = Modifier.testTag("cmd_mic_btn")
@@ -375,7 +453,13 @@ fun CoreScreen(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("Command Jarvis...", style = MaterialTheme.typography.bodyMedium, color = TextMuted) },
+                    placeholder = {
+                        Text(
+                            if (pendingAttachmentName != null) "Ask about attachment..." else "Command Jarvis...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextMuted
+                        )
+                    },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ElectricCyan,
@@ -394,7 +478,7 @@ fun CoreScreen(
                 FilledIconButton(
                     onClick = {
                         val trimmed = input.trim()
-                        if (trimmed.isNotEmpty()) {
+                        if (trimmed.isNotEmpty() || pendingAttachmentName != null) {
                             onSendCommand(trimmed)
                             input = ""
                         }

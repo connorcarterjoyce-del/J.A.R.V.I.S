@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,23 +19,37 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.DoNotDisturbOff
+import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Transcribe
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,10 +63,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.automation.DeviceContextSnapshot
 import com.example.automation.JarvisProtocol
+import com.example.automation.WorldClockEngine
 import com.example.data.ActionLogEntity
+import com.example.data.ExpenseEntity
+import com.example.data.HabitEntity
 import com.example.data.NoteEntity
 import com.example.data.NotificationEntity
+import com.example.data.PlaceTriggerEntity
 import com.example.data.ScheduledTaskEntity
+import com.example.data.VoiceMemoEntity
 import com.example.ui.components.GlassHudCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
@@ -83,15 +103,42 @@ fun BriefScreen(
     onCreateNote: (String, String, Boolean) -> Unit,
     onToggleNoteComplete: (NoteEntity) -> Unit,
     onDeleteNote: (Long) -> Unit,
-    onCreateReminder: (String, Int) -> Unit,
+    onCreateReminder: (String, Int, String) -> Unit,
     onToggleTaskComplete: (Long, Boolean) -> Unit,
-    onClearNotifications: () -> Unit
+    onClearNotifications: () -> Unit,
+    onRunQuickTool: (String, String) -> Unit = { _, _ -> },
+    habits: List<HabitEntity> = emptyList(),
+    expenses: List<ExpenseEntity> = emptyList(),
+    voiceMemos: List<VoiceMemoEntity> = emptyList(),
+    placeTriggers: List<PlaceTriggerEntity> = emptyList(),
+    isRecordingMemo: Boolean = false,
+    onToggleRecordMemo: (String) -> Unit = {},
+    onTranscribeMemo: (VoiceMemoEntity) -> Unit = {},
+    onAddMemoTasks: (VoiceMemoEntity) -> Unit = {},
+    onDeleteMemo: (Long) -> Unit = {},
+    onCreateHabit: (String, Int) -> Unit = { _, _ -> },
+    onCheckInHabit: (HabitEntity) -> Unit = {},
+    onDeleteHabit: (Long) -> Unit = {},
+    onLogExpense: (String, Double, String, String) -> Unit = { _, _, _, _ -> },
+    onDeleteExpense: (Long) -> Unit = {},
+    onCreatePlaceTrigger: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onTogglePlaceTrigger: (PlaceTriggerEntity) -> Unit = {},
+    onDeletePlaceTrigger: (Long) -> Unit = {},
+    onRunTriggersNow: () -> Unit = {}
 ) {
     var showProtocolDialog by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var showHabitDialog by remember { mutableStateOf(false) }
+    var showExpenseDialog by remember { mutableStateOf(false) }
+    var showTriggerDialog by remember { mutableStateOf(false) }
 
     val timeFmt = remember { SimpleDateFormat("EEE HH:mm", Locale.getDefault()) }
+    val worldClockLine = remember {
+        listOf("London", "New York", "Tokyo").mapNotNull { city ->
+            WorldClockEngine.formatCityTime(city)?.substringBefore(" (UTC")
+        }.joinToString(" • ")
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -207,6 +254,373 @@ fun BriefScreen(
             }
         }
 
+        // Smart Toolkit (one-tap native tools)
+        item(key = "smart_toolkit_card") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp), borderColor = BorderCyan) {
+                Text("Smart Toolkit", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                Text(
+                    "Instant one-tap access to parking memory, RAM & storage, 7-day weather, clipboard, and DND.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("save_parking_spot", "{}") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_save_park")
+                    ) {
+                        Icon(Icons.Default.MyLocation, contentDescription = "Save parking spot", tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save Park", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("recall_parking_spot", """{"open_maps":true}""") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_find_car")
+                    ) {
+                        Icon(Icons.Default.DirectionsCar, contentDescription = "Find parked car", tint = EmeraldVerified, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Find Car", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("get_storage_and_memory", "{}") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_ram_storage")
+                    ) {
+                        Icon(Icons.Default.Memory, contentDescription = "Check RAM and storage", tint = IceCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("RAM/Disk", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("get_weather_forecast", "{}") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_7day_weather")
+                    ) {
+                        Icon(Icons.Default.WbSunny, contentDescription = "7-day weather forecast", tint = AmberWarning, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("7-Day Weather", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("read_clipboard", "{}") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_clipboard")
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = "Read clipboard", tint = IceCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Read Clipboard", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("toggle_dnd", """{"enabled":true}""") },
+                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_dnd_on")
+                    ) {
+                        Icon(Icons.Default.DoNotDisturbOn, contentDescription = "Enable Do Not Disturb", tint = AmberWarning, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("DND On", style = MaterialTheme.typography.labelSmall, color = AmberWarning, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("toggle_dnd", """{"enabled":false}""") },
+                        border = BorderStroke(1.dp, EmeraldVerified.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_dnd_off")
+                    ) {
+                        Icon(Icons.Default.DoNotDisturbOff, contentDescription = "Disable Do Not Disturb", tint = EmeraldVerified, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("DND Off", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onRunQuickTool("triage_inbox_notifications", "{}") },
+                        border = BorderStroke(1.dp, BorderCyan),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tool_triage_inbox")
+                    ) {
+                        Icon(Icons.Default.Inbox, contentDescription = "Triage inbox notifications", tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Triage", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                    }
+                }
+                if (worldClockLine.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Public, contentDescription = "World clock", tint = IceCyan, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(worldClockLine, style = MaterialTheme.typography.labelSmall, color = IceCyan, maxLines = 2)
+                    }
+                }
+            }
+        }
+
+        // Voice Memos & Action Items
+        item(key = "voice_memos_card") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp), borderColor = BorderCyan) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Voice Memos (${voiceMemos.size})", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+                    Button(
+                        onClick = { onToggleRecordMemo("Memo ${voiceMemos.size + 1}") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRecordingMemo) CrimsonAlert else ElectricCyan,
+                            contentColor = if (isRecordingMemo) TextPrimary else OledBlack
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("memo_record_btn")
+                    ) {
+                        Icon(
+                            if (isRecordingMemo) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = if (isRecordingMemo) "Stop and transcribe memo" else "Record voice memo",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isRecordingMemo) "STOP" else "RECORD", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (voiceMemos.isEmpty()) {
+                    Text(
+                        "Record meetings or quick thoughts. Jarvis transcribes and pulls out action items.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                } else {
+                    voiceMemos.take(5).forEach { memo ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${memo.title} • ${memo.durationSec}s", style = MaterialTheme.typography.labelMedium, color = IceCyan)
+                                    val preview = memo.summary.ifBlank { memo.transcript.ifBlank { "Tap transcribe to process audio." } }
+                                    Text(preview, style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 3)
+                                }
+                                IconButton(
+                                    onClick = { onTranscribeMemo(memo) },
+                                    modifier = Modifier.testTag("memo_transcribe_${memo.id}")
+                                ) {
+                                    Icon(Icons.Default.Transcribe, contentDescription = "Transcribe memo", tint = ElectricCyan)
+                                }
+                                IconButton(
+                                    onClick = { onDeleteMemo(memo.id) },
+                                    modifier = Modifier.testTag("memo_delete_${memo.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete memo", tint = CrimsonAlert.copy(alpha = 0.85f))
+                                }
+                            }
+                            if (memo.actionItems.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { onAddMemoTasks(memo) },
+                                    border = BorderStroke(1.dp, EmeraldVerified.copy(alpha = 0.65f)),
+                                    modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).testTag("memo_add_tasks_${memo.id}")
+                                ) {
+                                    Text("ADD ACTION ITEMS TO NOTES", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Habits & Streaks
+        item(key = "habits_card") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Habits & Streaks (${habits.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    IconButton(onClick = { showHabitDialog = true }, modifier = Modifier.testTag("add_habit_btn")) {
+                        Icon(Icons.Default.Add, contentDescription = "Add habit", tint = ElectricCyan)
+                    }
+                }
+                if (habits.isEmpty()) {
+                    Text("Track daily routines and keep streaks alive.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                } else {
+                    habits.take(8).forEach { h ->
+                        val met = h.doneToday >= h.targetPerDay
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(h.name, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusPill(
+                                        label = "${h.doneToday}/${h.targetPerDay}",
+                                        color = if (met) EmeraldVerified else IceCyan,
+                                        showDot = false
+                                    )
+                                    StatusPill(
+                                        label = "${h.streak}d streak",
+                                        color = if (h.streak > 0) AmberWarning else TextMuted,
+                                        showDot = false
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onCheckInHabit(h) },
+                                border = BorderStroke(1.dp, if (met) EmeraldVerified else ElectricCyan),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("habit_checkin_${h.id}")
+                            ) {
+                                Text("+1", style = MaterialTheme.typography.labelMedium, color = if (met) EmeraldVerified else ElectricCyan)
+                            }
+                            IconButton(
+                                onClick = { onDeleteHabit(h.id) },
+                                modifier = Modifier.testTag("habit_delete_${h.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete habit", tint = CrimsonAlert.copy(alpha = 0.8f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expenses Log
+        item(key = "expenses_card") {
+            val totalsByCurrency = remember(expenses) {
+                expenses.groupBy { it.currency.ifBlank { "GBP" } }
+                    .map { (cur, list) -> "$cur ${String.format(Locale.US, "%.2f", list.sumOf { it.amount })}" }
+                    .joinToString(" • ")
+            }
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AttachMoney, contentDescription = null, tint = EmeraldVerified, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Expenses (${expenses.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    }
+                    IconButton(onClick = { showExpenseDialog = true }, modifier = Modifier.testTag("add_expense_btn")) {
+                        Icon(Icons.Default.Add, contentDescription = "Log expense", tint = ElectricCyan)
+                    }
+                }
+                if (totalsByCurrency.isNotBlank()) {
+                    Text("Total: $totalsByCurrency", style = MaterialTheme.typography.labelMedium, color = EmeraldVerified, modifier = Modifier.padding(bottom = 4.dp))
+                }
+                if (expenses.isEmpty()) {
+                    Text("Log purchases by voice or tap + to track spending.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                } else {
+                    expenses.take(6).forEach { e ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(e.title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                Text(
+                                    "${e.currency} ${String.format(Locale.US, "%.2f", e.amount)} • ${e.category}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteExpense(e.id) },
+                                modifier = Modifier.testTag("expense_delete_${e.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete expense", tint = CrimsonAlert.copy(alpha = 0.8f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Wi-Fi / Place Triggers
+        item(key = "place_triggers_card") {
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Wifi, contentDescription = null, tint = IceCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Wi-Fi / Place Triggers (${placeTriggers.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    }
+                    IconButton(onClick = { showTriggerDialog = true }, modifier = Modifier.testTag("add_trigger_btn")) {
+                        Icon(Icons.Default.Add, contentDescription = "Add trigger", tint = ElectricCyan)
+                    }
+                }
+                if (placeTriggers.isEmpty()) {
+                    Text(
+                        "Automate protocols or reminders when joining a Wi-Fi network or arriving at a saved place.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                } else {
+                    placeTriggers.take(6).forEach { tr ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tr.name, style = MaterialTheme.typography.bodyMedium, color = IceCyan)
+                                val cond = if (tr.triggerType == "WIFI") "Wi-Fi: ${tr.wifiSsid}" else "GPS (${tr.radiusMeters}m)"
+                                val act = listOfNotNull(
+                                    tr.protocolName.takeIf { it.isNotBlank() }?.let { "Run '$it'" },
+                                    tr.actionMessage.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ").ifBlank { "Notify" }
+                                Text("$cond → $act", style = MaterialTheme.typography.labelSmall, color = TextMuted, maxLines = 2)
+                            }
+                            Switch(
+                                checked = tr.enabled,
+                                onCheckedChange = { onTogglePlaceTrigger(tr) },
+                                modifier = Modifier.testTag("trigger_toggle_${tr.id}")
+                            )
+                            IconButton(
+                                onClick = { onDeletePlaceTrigger(tr.id) },
+                                modifier = Modifier.testTag("trigger_delete_${tr.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete trigger", tint = CrimsonAlert.copy(alpha = 0.8f))
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRunTriggersNow,
+                    border = BorderStroke(1.dp, BorderCyan),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).testTag("brief_check_triggers_btn")
+                ) {
+                    Text("CHECK TRIGGERS NOW", style = MaterialTheme.typography.labelSmall, color = IceCyan)
+                }
+            }
+        }
+
         // Named Protocols
         item(key = "protocols_card") {
             GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
@@ -272,7 +686,15 @@ fun BriefScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(t.title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                                Text(timeFmt.format(Date(t.triggerAtMillis)), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(timeFmt.format(Date(t.triggerAtMillis)), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                    if (t.repeatRule != "NONE" && t.repeatRule.isNotBlank()) {
+                                        StatusPill(label = t.repeatRule, color = IceCyan, showDot = false)
+                                    }
+                                }
                             }
                         }
                     }
@@ -441,6 +863,8 @@ fun BriefScreen(
     if (showReminderDialog) {
         var title by remember { mutableStateOf("") }
         var mins by remember { mutableStateOf("15") }
+        var repeatRule by remember { mutableStateOf("NONE") }
+        val repeatOptions = listOf("NONE", "DAILY", "WEEKLY", "WEEKDAYS")
         AlertDialog(
             onDismissRequest = { showReminderDialog = false },
             title = { Text("Schedule Reminder") },
@@ -448,17 +872,136 @@ fun BriefScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Reminder Title") }, singleLine = true)
                     OutlinedTextField(value = mins, onValueChange = { mins = it }, label = { Text("Minutes from now") }, singleLine = true)
+                    Text("Repeat", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeatOptions.take(2).forEach { opt ->
+                            FilterChip(
+                                selected = repeatRule == opt,
+                                onClick = { repeatRule = opt },
+                                label = { Text(opt, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f).testTag("reminder_repeat_$opt")
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeatOptions.drop(2).forEach { opt ->
+                            FilterChip(
+                                selected = repeatRule == opt,
+                                onClick = { repeatRule = opt },
+                                label = { Text(opt, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f).testTag("reminder_repeat_$opt")
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     if (title.isNotBlank()) {
-                        onCreateReminder(title, mins.toIntOrNull()?.coerceAtLeast(1) ?: 15)
+                        onCreateReminder(title, mins.toIntOrNull()?.coerceAtLeast(1) ?: 15, repeatRule)
                         showReminderDialog = false
                     }
                 }) { Text("SCHEDULE", color = ElectricCyan) }
             },
             dismissButton = { TextButton(onClick = { showReminderDialog = false }) { Text("CANCEL") } }
+        )
+    }
+
+    if (showHabitDialog) {
+        var name by remember { mutableStateOf("") }
+        var target by remember { mutableStateOf("1") }
+        AlertDialog(
+            onDismissRequest = { showHabitDialog = false },
+            title = { Text("New Habit") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Habit Name") }, singleLine = true)
+                    OutlinedTextField(value = target, onValueChange = { target = it }, label = { Text("Daily Target") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) {
+                        onCreateHabit(name.trim(), target.toIntOrNull()?.coerceAtLeast(1) ?: 1)
+                        showHabitDialog = false
+                    }
+                }) { Text("SAVE", color = ElectricCyan) }
+            },
+            dismissButton = { TextButton(onClick = { showHabitDialog = false }) { Text("CANCEL") } }
+        )
+    }
+
+    if (showExpenseDialog) {
+        var title by remember { mutableStateOf("") }
+        var amount by remember { mutableStateOf("") }
+        var currency by remember { mutableStateOf("GBP") }
+        var category by remember { mutableStateOf("General") }
+        AlertDialog(
+            onDismissRequest = { showExpenseDialog = false },
+            title = { Text("Log Expense") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Item / Merchant") }, singleLine = true)
+                    OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("Amount") }, singleLine = true)
+                    OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase(Locale.ROOT) }, label = { Text("Currency (e.g. GBP, USD)") }, singleLine = true)
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = amount.toDoubleOrNull()
+                    if (title.isNotBlank() && parsed != null && parsed > 0.0) {
+                        onLogExpense(title.trim(), parsed, currency.trim().ifBlank { "GBP" }, category.trim().ifBlank { "General" })
+                        showExpenseDialog = false
+                    }
+                }) { Text("LOG", color = ElectricCyan) }
+            },
+            dismissButton = { TextButton(onClick = { showExpenseDialog = false }) { Text("CANCEL") } }
+        )
+    }
+
+    if (showTriggerDialog) {
+        var name by remember { mutableStateOf("") }
+        var triggerType by remember { mutableStateOf("WIFI") }
+        var ssid by remember { mutableStateOf("") }
+        var message by remember { mutableStateOf("") }
+        var protocolName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showTriggerDialog = false },
+            title = { Text("New Wi-Fi / Place Trigger") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Trigger Name") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = triggerType == "WIFI",
+                            onClick = { triggerType = "WIFI" },
+                            label = { Text("WI-FI") },
+                            modifier = Modifier.weight(1f).testTag("trigger_type_wifi")
+                        )
+                        FilterChip(
+                            selected = triggerType == "PLACE",
+                            onClick = { triggerType = "PLACE" },
+                            label = { Text("CURRENT GPS") },
+                            modifier = Modifier.weight(1f).testTag("trigger_type_place")
+                        )
+                    }
+                    if (triggerType == "WIFI") {
+                        OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Wi-Fi Network Name (SSID)") }, singleLine = true)
+                    }
+                    OutlinedTextField(value = protocolName, onValueChange = { protocolName = it }, label = { Text("Protocol to Run (optional)") }, singleLine = true)
+                    OutlinedTextField(value = message, onValueChange = { message = it }, label = { Text("Notification Message (optional)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank() && (triggerType == "PLACE" || ssid.isNotBlank())) {
+                        onCreatePlaceTrigger(name.trim(), triggerType, ssid.trim(), message.trim(), protocolName.trim())
+                        showTriggerDialog = false
+                    }
+                }) { Text("SAVE", color = ElectricCyan) }
+            },
+            dismissButton = { TextButton(onClick = { showTriggerDialog = false }) { Text("CANCEL") } }
         )
     }
 }

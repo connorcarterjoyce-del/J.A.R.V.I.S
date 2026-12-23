@@ -40,7 +40,36 @@ object JarvisToolDeclarations {
         "web_research",
         "home_assistant_list_entities",
         "home_assistant_control",
-        "activate_protocol"
+        "activate_protocol",
+        "highlight_target",
+        "read_clipboard",
+        "copy_to_clipboard",
+        "share_content",
+        "set_ringer_mode",
+        "toggle_dnd",
+        "navigate_to",
+        "find_nearby",
+        "open_url",
+        "get_storage_and_memory",
+        "get_weather_forecast",
+        "currency_convert",
+        "calculate_math",
+        "lookup_definition",
+        "save_parking_spot",
+        "recall_parking_spot",
+        "fetch_webpage_text",
+        "send_self_notification",
+        "reply_to_notification",
+        "triage_inbox_notifications",
+        "play_media",
+        "convert_units",
+        "get_world_clock",
+        "manage_habit",
+        "log_expense",
+        "get_expense_summary",
+        "list_voice_memos",
+        "add_place_trigger",
+        "list_place_triggers"
     )
 
     fun buildFunctionDeclarations(): JSONArray {
@@ -154,11 +183,12 @@ object JarvisToolDeclarations {
                 "is_task" to bool("Whether note is a checklist task")
             ), listOf("action")))
 
-            put(fn("schedule_reminder", "Schedule a persistent Room reminder with AlarmManager notification.", obj(
+            put(fn("schedule_reminder", "Schedule a persistent Room reminder with Done/Snooze notification actions and optional recurrence.", obj(
                 "title" to str("Reminder title"),
                 "detail" to str("Optional detail"),
                 "minutes_from_now" to intProp("Trigger delay in minutes"),
-                "trigger_epoch_ms" to num("Optional exact trigger epoch milliseconds")
+                "trigger_epoch_ms" to num("Optional exact trigger epoch milliseconds"),
+                "repeat_rule" to str("NONE, DAILY, WEEKLY, or WEEKDAYS")
             ), listOf("title")))
 
             put(fn("recall_screen_history", "Recall recent redacted-safe screen observations.", obj(
@@ -192,6 +222,138 @@ object JarvisToolDeclarations {
             put(fn("activate_protocol", "Activate a named Jarvis Protocol macro (e.g. Focus, Driving, Evening, Morning, or custom).", obj(
                 "name" to str("Protocol name")
             ), listOf("name")))
+
+            put(fn("highlight_target", "Draw a glowing holographic targeting callout ring over the live camera or screen HUD at normalized coordinates (0.0 to 1.0).", obj(
+                "x_norm" to num("Horizontal normalized position 0.0 (left) to 1.0 (right)"),
+                "y_norm" to num("Vertical normalized position 0.0 (top) to 1.0 (bottom)"),
+                "label" to str("Short uppercase label for the highlighted object or button")
+            ), listOf("x_norm", "y_norm", "label")))
+
+            put(fn("read_clipboard", "Read current device clipboard text (sensitive cards/OTPs redacted).", obj()))
+
+            put(fn("copy_to_clipboard", "Copy text to the Android clipboard.", obj(
+                "text" to str("Text to copy"),
+                "label" to str("Optional clipboard label")
+            ), listOf("text")))
+
+            put(fn("share_content", "Open the Android share sheet for text or URLs.", obj(
+                "title" to str("Share title"),
+                "text" to str("Text or link to share")
+            ), listOf("text")))
+
+            put(fn("set_ringer_mode", "Change phone ringer mode.", obj(
+                "mode" to str("NORMAL, VIBRATE, or SILENT")
+            ), listOf("mode")))
+
+            put(fn("toggle_dnd", "Enable or disable Do Not Disturb mode (requires policy access).", obj(
+                "enabled" to bool("True to enable DND, false to disable")
+            ), listOf("enabled")))
+
+            put(fn("navigate_to", "Start turn-by-turn Maps navigation to a destination.", obj(
+                "destination" to str("Address or place name")
+            ), listOf("destination")))
+
+            put(fn("find_nearby", "Search nearby places on maps (e.g. coffee, fuel, pharmacy, parking).", obj(
+                "query" to str("Place category or name")
+            ), listOf("query")))
+
+            put(fn("open_url", "Open a validated http/https URL in the default browser.", obj(
+                "url" to str("Full http:// or https:// URL")
+            ), listOf("url")))
+
+            put(fn("get_storage_and_memory", "Report real device RAM and internal storage availability.", obj()))
+
+            put(fn("get_weather_forecast", "Fetch a 7-day weather forecast via Open-Meteo for any city.", obj(
+                "city" to str("City name (blank uses fallback city)")
+            )))
+
+            put(fn("currency_convert", "Convert currency using live exchange rates.", obj(
+                "amount" to num("Amount to convert"),
+                "from" to str("3-letter source currency code e.g. GBP"),
+                "to" to str("3-letter target currency code e.g. USD")
+            ), listOf("amount", "from", "to")))
+
+            put(fn("calculate_math", "Evaluate a mathematical expression accurately (supports +, -, *, /, ^, %, sqrt, sin, cos, tan, log, ln, abs, pi, e).", obj(
+                "expression" to str("Math expression e.g. sqrt(144) + 15 * 2")
+            ), listOf("expression")))
+
+            put(fn("lookup_definition", "Look up an English word definition, phonetic spelling, and usage example.", obj(
+                "word" to str("Word to define")
+            ), listOf("word")))
+
+            put(fn("save_parking_spot", "Save the user's current GPS parking coordinates and note to persistent memory.", obj(
+                "note" to str("Optional parking note e.g. Level 2 Bay 14")
+            )))
+
+            put(fn("recall_parking_spot", "Recall the saved parking spot and optionally launch walking navigation back to it.", obj(
+                "open_maps" to bool("True to open walking directions in Maps")
+            )))
+
+            put(fn("fetch_webpage_text", "Fetch readable stripped text from a public http/https webpage for summarization.", obj(
+                "url" to str("Public http/https URL")
+            ), listOf("url")))
+
+            put(fn("send_self_notification", "Post a high-priority Jarvis notification to the Android shade.", obj(
+                "title" to str("Notification title"),
+                "body" to str("Notification text")
+            ), listOf("title", "body")))
+
+            put(fn("reply_to_notification", "Send an inline quick-reply to a recent WhatsApp/SMS/Email notification via RemoteInput (requires user confirmation).", obj(
+                "target_query" to str("Sender name or app name to reply to"),
+                "message" to str("Reply message body")
+            ), listOf("target_query", "message")))
+
+            put(fn("triage_inbox_notifications", "Triage captured email and messaging notifications into URGENT, ACTION, INFO, and LOW buckets.", obj(
+                "limit" to intProp("Max notifications to analyze")
+            )))
+
+            put(fn("play_media", "Search and launch music, a playlist, or a podcast in Spotify, YouTube Music, or default media app.", obj(
+                "query" to str("Song, artist, playlist, or podcast name")
+            ), listOf("query")))
+
+            put(fn("convert_units", "Convert values accurately across length, mass, temperature, volume, speed, and data size.", obj(
+                "amount" to num("Numeric value to convert"),
+                "from" to str("Source unit e.g. kg, mi, c, l, mph, gb"),
+                "to" to str("Target unit e.g. lb, km, f, ml, kmh, mb")
+            ), listOf("amount", "from", "to")))
+
+            put(fn("get_world_clock", "Get the current local time and UTC offset for any major city or timezone.", obj(
+                "city" to str("City name or IANA timezone e.g. Tokyo, New York, Sydney, UTC")
+            ), listOf("city")))
+
+            put(fn("manage_habit", "Create, check in, list, or delete a daily habit with streak tracking.", obj(
+                "action" to str("CREATE, LOG, LIST, or DELETE"),
+                "name" to str("Habit name"),
+                "target_per_day" to intProp("Daily target count (default 1)"),
+                "id" to intProp("Habit ID for DELETE")
+            ), listOf("action")))
+
+            put(fn("log_expense", "Log a purchase or receipt expense into persistent local storage.", obj(
+                "title" to str("Merchant or item name"),
+                "amount" to num("Expense amount"),
+                "currency" to str("Currency code e.g. GBP, USD, EUR"),
+                "category" to str("Category e.g. Food, Travel, Work, Shopping"),
+                "note" to str("Optional receipt note")
+            ), listOf("title", "amount")))
+
+            put(fn("get_expense_summary", "Summarize logged expenses by currency and category.", obj(
+                "limit" to intProp("Number of recent entries to include")
+            )))
+
+            put(fn("list_voice_memos", "List saved voice memos with transcripts, summaries, and extracted action items.", obj(
+                "limit" to intProp("Max memos to return")
+            )))
+
+            put(fn("add_place_trigger", "Create a Wi-Fi SSID or current GPS place trigger that notifies or runs a protocol.", obj(
+                "name" to str("Trigger label e.g. Arrive Home or Tesco"),
+                "trigger_type" to str("WIFI or PLACE"),
+                "wifi_ssid" to str("Wi-Fi SSID name for WIFI triggers"),
+                "radius_meters" to intProp("Proximity radius in meters for PLACE triggers"),
+                "action_message" to str("Reminder notification text when triggered"),
+                "protocol_name" to str("Optional named protocol to execute")
+            ), listOf("name", "trigger_type")))
+
+            put(fn("list_place_triggers", "List all saved Wi-Fi and place triggers.", obj()))
         }
     }
 

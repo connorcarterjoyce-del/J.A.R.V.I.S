@@ -73,6 +73,12 @@ interface JarvisDao {
     @Query("UPDATE scheduled_tasks SET completed = :completed WHERE id = :id")
     suspend fun setTaskCompleted(id: Long, completed: Boolean)
 
+    @Query("SELECT * FROM scheduled_tasks WHERE id = :id LIMIT 1")
+    suspend fun getTaskById(id: Long): ScheduledTaskEntity?
+
+    @Query("UPDATE scheduled_tasks SET triggerAtMillis = :triggerAtMillis, completed = 0 WHERE id = :id")
+    suspend fun updateTaskTrigger(id: Long, triggerAtMillis: Long)
+
     @Query("DELETE FROM scheduled_tasks WHERE id = :id")
     suspend fun deleteTask(id: Long)
 
@@ -130,4 +136,65 @@ interface JarvisDao {
 
     @Query("DELETE FROM skills WHERE id = :id")
     suspend fun deleteSkill(id: Long)
+
+    // Habits
+    @Query("SELECT * FROM habits ORDER BY streak DESC, name ASC")
+    fun observeHabits(): Flow<List<HabitEntity>>
+
+    @Query("SELECT * FROM habits ORDER BY streak DESC, name ASC")
+    suspend fun getAllHabits(): List<HabitEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHabit(habit: HabitEntity): Long
+
+    @Update
+    suspend fun updateHabit(habit: HabitEntity)
+
+    @Query("DELETE FROM habits WHERE id = :id")
+    suspend fun deleteHabit(id: Long)
+
+    // Expenses
+    @Query("SELECT * FROM expenses ORDER BY createdAt DESC LIMIT 200")
+    fun observeExpenses(): Flow<List<ExpenseEntity>>
+
+    @Query("SELECT * FROM expenses ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun getExpenses(limit: Int = 200): List<ExpenseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExpense(expense: ExpenseEntity): Long
+
+    @Query("DELETE FROM expenses WHERE id = :id")
+    suspend fun deleteExpense(id: Long)
+
+    // Voice Memos
+    @Query("SELECT * FROM voice_memos ORDER BY createdAt DESC LIMIT 100")
+    fun observeVoiceMemos(): Flow<List<VoiceMemoEntity>>
+
+    @Query("SELECT * FROM voice_memos ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun getVoiceMemos(limit: Int = 100): List<VoiceMemoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVoiceMemo(memo: VoiceMemoEntity): Long
+
+    @Update
+    suspend fun updateVoiceMemo(memo: VoiceMemoEntity)
+
+    @Query("DELETE FROM voice_memos WHERE id = :id")
+    suspend fun deleteVoiceMemo(id: Long)
+
+    // Place / Wi-Fi Triggers
+    @Query("SELECT * FROM place_triggers ORDER BY createdAt DESC")
+    fun observePlaceTriggers(): Flow<List<PlaceTriggerEntity>>
+
+    @Query("SELECT * FROM place_triggers ORDER BY createdAt DESC")
+    suspend fun getAllPlaceTriggers(): List<PlaceTriggerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaceTrigger(trigger: PlaceTriggerEntity): Long
+
+    @Update
+    suspend fun updatePlaceTrigger(trigger: PlaceTriggerEntity)
+
+    @Query("DELETE FROM place_triggers WHERE id = :id")
+    suspend fun deletePlaceTrigger(id: Long)
 }

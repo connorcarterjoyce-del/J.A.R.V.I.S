@@ -72,6 +72,11 @@ sealed interface UiEffect {
     data object RequestRuntimePermissions : UiEffect
     data object RequestScreenCaptureConsent : UiEffect
     data object LaunchSpeechDictation : UiEffect
+    data object PickPhoto : UiEffect
+    data object PickDocument : UiEffect
+    data class RequestExportBackup(val passphrase: String) : UiEffect
+    data class RequestImportBackup(val passphrase: String) : UiEffect
+    data class RequestBiometricConfirm(val requestId: String, val title: String, val subtitle: String) : UiEffect
     data class ShareText(val title: String, val text: String) : UiEffect
     data class Toast(val message: String) : UiEffect
 }
@@ -89,6 +94,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val homeAssistant = HomeAssistantClient()
     private val ducking = AudioDuckingController(ctx)
     private val sfx = JarvisSoundEffects(ctx)
+    private val memoRecorder = com.example.media.VoiceMemoRecorder(ctx)
     val voiceEngine = JarvisVoiceEngine(ctx, keyStore, ducking)
 
     val settings: StateFlow<JarvisSettings> = settingsStore.settingsFlow
@@ -108,6 +114,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val skills: StateFlow<List<SkillEntity>> = repository.skills
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val habits: StateFlow<List<com.example.data.HabitEntity>> = repository.habits
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val expenses: StateFlow<List<com.example.data.ExpenseEntity>> = repository.expenses
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val voiceMemos: StateFlow<List<com.example.data.VoiceMemoEntity>> = repository.voiceMemos
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val placeTriggers: StateFlow<List<com.example.data.PlaceTriggerEntity>> = repository.placeTriggers
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _pendingAttachment = MutableStateFlow<com.example.media.PreparedAttachment?>(null)
+    val pendingAttachment: StateFlow<com.example.media.PreparedAttachment?> = _pendingAttachment.asStateFlow()
+
+    private val _isRecordingMemo = MutableStateFlow(false)
+    val isRecordingMemo: StateFlow<Boolean> = _isRecordingMemo.asStateFlow()
+
+    private val _backupStatus = MutableStateFlow("")
+    val backupStatus: StateFlow<String> = _backupStatus.asStateFlow()
 
     val teachingActive: StateFlow<Boolean> = JarvisAccessibilityService.isRecording
     val recordedStepCount: StateFlow<Int> = JarvisAccessibilityService.recordedStepCount
@@ -119,6 +142,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _showCameraSheet = MutableStateFlow(false)
     val showCameraSheet: StateFlow<Boolean> = _showCameraSheet.asStateFlow()
+
+    private val _showDeskHud = MutableStateFlow(false)
+    val showDeskHud: StateFlow<Boolean> = _showDeskHud.asStateFlow()
+
+    private val _showDrivingHud = MutableStateFlow(false)
+    val showDrivingHud: StateFlow<Boolean> = _showDrivingHud.asStateFlow()
+
+    val visionCallouts: StateFlow<List<com.example.ai.VisionCallout>> = JarvisAppStateBus.visionCallouts
 
     private val _discoveredModels = MutableStateFlow<List<DiscoveredModel>>(emptyList())
     val discoveredModels: StateFlow<List<DiscoveredModel>> = _discoveredModels.asStateFlow()
@@ -210,6 +241,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             settings.collect { s ->
                 sfx.enabled = s.soundEffectsEnabled
                 JarvisAccessibilityService.extraExclusions = s.extraExcludedPackages
+                com.example.system.BriefingScheduler.applySchedule(ctx, s)
             }
         }
         viewModelScope.launch {
@@ -241,10 +273,47 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeCameraSheet() {
         _showCameraSheet.value = false
+        JarvisAppStateBus.clearVisionCallouts()
         if (!screenShareActive.value && liveState.value == LiveConnectionState.CONNECTED) {
             liveClient.disconnect()
         }
         JarvisAppStateBus.setMode(JarvisRuntimeMode.STANDBY, "STANDBY • READY")
+    }
+
+    fun openDeskHud() {
+        _showDeskHud.value = true
+        _showDrivingHud.value = false
+        refreshContext()
+    }
+
+    fun closeDeskHud() {
+        _showDeskHud.value = false
+    }
+
+    fun openDrivingHud() {
+        _showDrivingHud.value = true
+        _showDeskHud.value = false
+        refreshContext()
+    }
+
+    fun closeDrivingHud() {
+        _showDrivingHud.value = false
+    }
+
+    fun clearVisionCallouts() {
+        JarvisAppStateBus.clearVisionCallouts()
+    }
+
+    fun readRecentAlertsAloud() {
+        viewModelScope.launch {
+            val recent = repository.getRecentNotifications(5)
+            val text = if (recent.isEmpty()) {
+                "No recent notifications at the moment, Sir."
+            } else {
+                "Here are your latest alerts. " + recent.joinToString(". ") { "${it.appLabel}: ${it.title}. ${it.text.take(80)}" }
+            }
+            voiceEngine.speak(text, settings.value)
+        }
     }
 
     fun updateSettings(transform: (JarvisSettings) -> JarvisSettings) {
@@ -400,34 +469,139 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun requestPickPhoto() {
+        _effects.tryEmit(UiEffect.PickPhoto)
+    }
+
+    fun requestPickDocument() {
+        _effects.tryEmit(UiEffect.PickDocument)
+    }
+
+    fun attachUri(uri: Uri) {
+        viewModelScope.launch {
+            com.example.media.AttachmentProcessor.prepare(ctx, uri).fold(
+                onSuccess = {
+                    _pendingAttachment.value = it
+                    _effects.tryEmit(UiEffect.Toast("Attached '${it.displayName}'"))
+                },
+                onFailure = {
+                    _effects.tryEmit(UiEffect.Toast("Attachment error: ${it.message}"))
+                }
+            )
+        }
+    }
+
+    fun clearAttachment() {
+        _pendingAttachment.value = null
+    }
+
     /**
-     * Autonomous Observation Loop: plan -> observe -> execute -> verify -> adapt/recover.
+     * Autonomous Observation Loop:
+     * 1. Handles multimodal photo/PDF/document attachments directly
+     * 2. Runs zero-latency offline commands locally (works without network or API key)
+     * 3. Streams Gemini replies word-by-word when streaming is enabled
      */
     fun sendCommand(userText: String, speakReply: Boolean = true, autoListenAfter: Boolean = false) {
         val trimmed = userText.trim()
-        if (trimmed.isEmpty()) return
+        val attachment = _pendingAttachment.value
+        if (trimmed.isEmpty() && attachment == null) return
+        val effectiveText = trimmed.ifBlank { "Summarize and extract key facts/action items from this attachment." }
         val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
         val modelId = settings.value.preferredTextModelId
-        val mode = SpecialistRouter.classify(trimmed, _showCameraSheet.value)
+        val mode = SpecialistRouter.classify(effectiveText, _showCameraSheet.value)
         _activeSpecialist.value = mode
 
-        // Quick local protocol check if API key is missing
+        // 1. Multimodal attachment analysis (zero-permission photo/PDF/doc)
+        if (attachment != null) {
+            _pendingAttachment.value = null
+            if (key.isBlank() || modelId.isBlank()) {
+                viewModelScope.launch {
+                    appendTranscript("system", "Configure Gemini key & discover a model in System tab to analyze attachments.", mode)
+                }
+                return
+            }
+            activeLoopJob?.cancel()
+            activeLoopJob = viewModelScope.launch {
+                sfx.playActionTick()
+                appendTranscript("user", "[${attachment.displayName}] $effectiveText", SpecialistMode.VISUAL_UNDERSTANDING)
+                JarvisAppStateBus.setMode(JarvisRuntimeMode.THINKING, "ANALYSING DOC")
+                val sysPrompt = JarvisPromptBuilder.buildSystemPrompt(settings.value, SpecialistMode.VISUAL_UNDERSTANDING)
+                val res = geminiRest.analyzeMultimodalParts(
+                    apiKey = key,
+                    modelId = modelId,
+                    systemInstruction = sysPrompt,
+                    prompt = effectiveText,
+                    inlineParts = attachment.inlineParts,
+                    extraTextContext = attachment.textContent
+                )
+                val reply = if (res.error == null) {
+                    PronunciationSanitizer.sanitizeForSpeech(res.text.ifBlank { "Done, Sir." })
+                } else {
+                    "Attachment error: ${res.error}"
+                }
+                appendTranscript("assistant", reply, SpecialistMode.VISUAL_UNDERSTANDING)
+                if (res.error == null) {
+                    sfx.playVerifiedChime()
+                    if (speakReply) voiceEngine.speak(reply.take(360), settings.value)
+                } else sfx.playAlertTone()
+                JarvisAppStateBus.setMode(JarvisRuntimeMode.STANDBY, "STANDBY • READY")
+            }
+            return
+        }
+
+        // 2. Zero-latency Offline Command Engine
+        val offlinePlan = com.example.automation.OfflineCommandEngine.tryMatch(effectiveText)
+        if (offlinePlan != null) {
+            if (offlinePlan.directReply != null) {
+                viewModelScope.launch {
+                    appendTranscript("user", effectiveText, mode)
+                    val clean = PronunciationSanitizer.sanitizeForSpeech(offlinePlan.directReply)
+                    appendTranscript("assistant", clean, mode)
+                    sfx.playVerifiedChime()
+                    if (speakReply) voiceEngine.speak(clean, settings.value)
+                }
+                return
+            }
+            if (offlinePlan.protocolQuery != null) {
+                val protocols = ProtocolEngine.decode(settings.value.protocolsJson)
+                val matched = ProtocolEngine.matchProtocol(protocols, offlinePlan.protocolQuery)
+                if (matched != null) {
+                    runProtocol(matched)
+                    return
+                }
+            }
+            if (offlinePlan.toolCall != null) {
+                viewModelScope.launch {
+                    appendTranscript("user", effectiveText, mode)
+                    val execRes = actionExecutor.execute(offlinePlan.toolCall, settings.value, mode.name)
+                    val msg = PronunciationSanitizer.sanitizeForSpeech(execRes.humanSummary.ifBlank { execRes.outputJson })
+                    appendTranscript("assistant", msg, mode)
+                    if (execRes.status == "OK" || execRes.status == "CONFIRMED") {
+                        sfx.playVerifiedChime()
+                        if (speakReply) voiceEngine.speak(msg, settings.value)
+                    } else sfx.playAlertTone()
+                }
+                return
+            }
+        }
+
+        // Fallback if API key is missing
         if (key.isBlank() || modelId.isBlank()) {
             val protocols = ProtocolEngine.decode(settings.value.protocolsJson)
-            val matched = ProtocolEngine.matchProtocol(protocols, trimmed)
+            val matched = ProtocolEngine.matchProtocol(protocols, effectiveText)
             if (matched != null) {
                 runProtocol(matched)
                 return
             }
             viewModelScope.launch {
-                appendTranscript("system", "Please enter your Gemini API key and run Model Discovery in the System tab.", mode)
+                appendTranscript("system", "Offline mode active. Basic commands work now; add a Gemini API key in System for full AI.", mode)
             }
             return
         }
 
         if (liveState.value == LiveConnectionState.CONNECTED) {
-            viewModelScope.launch { appendTranscript("user", trimmed, mode) }
-            liveClient.sendTextPrompt(trimmed)
+            viewModelScope.launch { appendTranscript("user", effectiveText, mode) }
+            liveClient.sendTextPrompt(effectiveText)
             return
         }
 
@@ -437,13 +611,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         activeLoopJob = viewModelScope.launch {
             sfx.playActionTick()
-            appendTranscript("user", trimmed, mode)
+            appendTranscript("user", effectiveText, mode)
             JarvisAppStateBus.setMode(JarvisRuntimeMode.THINKING, "THINKING • ${mode.label.uppercase()}")
             pushStep(1, "PLAN", "Routing to ${mode.label} specialist", "RUNNING")
 
             val ctxSnap = contextProvider.captureFullSnapshot(settings.value.fallbackWeatherCity)
             _contextSnapshot.value = ctxSnap
-            val mems = repository.searchMemories(trimmed, 6).joinToString("\n") {
+            val mems = repository.searchMemories(effectiveText, 6).joinToString("\n") {
                 "- [${it.category}/${if (it.confirmed) "confirmed" else "inferred"}] ${it.content}"
             }
             val skillList = repository.getAllSkills().take(8).joinToString("\n") {
@@ -459,11 +633,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
             conversationHistoryJson.put(JSONObject().apply {
                 put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", trimmed)))
+                put("parts", JSONArray().put(JSONObject().put("text", effectiveText)))
             })
 
             val maxSteps = settings.value.maxAutonomousSteps.coerceIn(1, 20)
             var finalReply = ""
+            var streamingBubbleId: Long? = null
 
             for (stepIdx in 1..maxSteps) {
                 while (_loopPaused.value) {
@@ -471,7 +646,22 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     delay(200)
                 }
                 JarvisAppStateBus.setMode(JarvisRuntimeMode.EXECUTING, "STEP $stepIdx/$maxSteps")
-                val turn = geminiRest.generateTurn(key, modelId, systemPrompt, conversationHistoryJson, includeTools = true)
+
+                val turn = if (settings.value.streamingEnabled) {
+                    geminiRest.streamGenerateTurn(key, modelId, systemPrompt, conversationHistoryJson, includeTools = true) { partial ->
+                        val cleaned = PronunciationSanitizer.sanitizeForSpeech(partial)
+                        if (cleaned.isNotBlank()) {
+                            val id = streamingBubbleId ?: System.nanoTime().also { streamingBubbleId = it }
+                            val updatedMsg = ChatMessageUi(id = id, role = "assistant", content = cleaned, specialistMode = mode)
+                            val cur = _messages.value
+                            val idx = cur.indexOfFirst { it.id == id }
+                            _messages.value = if (idx >= 0) cur.toMutableList().apply { set(idx, updatedMsg) } else (cur + updatedMsg).takeLast(120)
+                        }
+                    }
+                } else {
+                    geminiRest.generateTurn(key, modelId, systemPrompt, conversationHistoryJson, includeTools = true)
+                }
+
                 if (turn.error != null) {
                     pushStep(stepIdx, "ADAPT", "Error: ${turn.error}", "ERROR")
                     sfx.playAlertTone()
@@ -523,6 +713,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 finalReply = "I reached the autonomous step limit ($maxSteps steps). Please let me know how you'd like to proceed."
             }
             val cleanReply = PronunciationSanitizer.sanitizeForSpeech(finalReply)
+            // Replace ephemeral streaming bubble with persisted message cleanly
+            val bubbleId = streamingBubbleId
+            if (bubbleId != null) {
+                _messages.value = _messages.value.filterNot { it.id == bubbleId }
+            }
             appendTranscript("assistant", cleanReply, mode)
             sfx.playVerifiedChime()
 
@@ -565,6 +760,51 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runInteractiveBriefing(report.triggerBriefing)
             }
         }
+    }
+
+    fun runQuickTool(toolName: String, argsJson: String = "{}") {
+        viewModelScope.launch {
+            sfx.playActionTick()
+            val mode = SpecialistRouter.classify(toolName.replace("_", " "))
+            val res = actionExecutor.execute(
+                com.example.ai.ToolCallRequest(name = toolName, argsJson = argsJson),
+                settings.value,
+                mode.name
+            )
+            val displayText = when {
+                res.status == "OK" && toolName == "get_weather_forecast" -> formatForecastOutput(res.outputJson, res.humanSummary)
+                res.status == "OK" && toolName == "read_clipboard" -> {
+                    val obj = runCatching { JSONObject(res.outputJson) }.getOrNull()
+                    obj?.optString("text")?.takeIf { it.isNotBlank() }?.let { "Clipboard: $it" } ?: res.humanSummary
+                }
+                res.status == "OK" -> res.humanSummary.ifBlank { res.outputJson }
+                else -> runCatching { JSONObject(res.outputJson).optString("error") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: res.humanSummary
+            }
+            val clean = PronunciationSanitizer.sanitizeForSpeech(displayText)
+            appendTranscript("system", clean, mode)
+            _effects.tryEmit(UiEffect.Toast(res.humanSummary.ifBlank { clean.take(80) }))
+            if (res.status == "OK") {
+                sfx.playVerifiedChime()
+                voiceEngine.speak(clean.take(260), settings.value)
+            } else {
+                sfx.playAlertTone()
+            }
+            refreshContext()
+        }
+    }
+
+    private fun formatForecastOutput(outputJson: String, fallback: String): String {
+        val obj = runCatching { JSONObject(outputJson) }.getOrNull() ?: return fallback
+        val city = obj.optString("city", "Weather")
+        val arr = obj.optJSONArray("forecast") ?: return fallback
+        val lines = buildList {
+            for (i in 0 until minOf(arr.length(), 4)) {
+                val d = arr.optJSONObject(i) ?: continue
+                add("${d.optString("date")}: ${d.optDouble("lowC").toInt()}°–${d.optDouble("highC").toInt()}°C (${d.optInt("rainPct")}% rain)")
+            }
+        }
+        return if (lines.isEmpty()) fallback else "$city forecast — " + lines.joinToString(" • ")
     }
 
     fun saveCustomProtocol(protocol: JarvisProtocol) {
@@ -634,6 +874,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resolveConfirmation(id: String, approved: Boolean) {
+        val req = JarvisAppStateBus.pendingConfirmation.value
+        val needsBiometric = approved &&
+            settings.value.requireBiometricForSensitive &&
+            req != null &&
+            req.id == id &&
+            req.toolName in setOf("initiate_call", "home_assistant_control", "manage_note", "reply_to_notification")
+        if (needsBiometric) {
+            _effects.tryEmit(UiEffect.RequestBiometricConfirm(id, req.title, "Verify identity to proceed"))
+            return
+        }
+        completeConfirmation(id, approved)
+    }
+
+    fun completeConfirmation(id: String, approved: Boolean) {
         pendingConfirmations.remove(id)?.complete(approved)
         JarvisAppStateBus.setPendingConfirmation(null)
         if (approved) sfx.playVerifiedChime() else sfx.playStopTone()
@@ -716,6 +970,69 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.deleteConversation(id) }
     }
 
+    fun openConversation(conv: ConversationEntity) {
+        viewModelScope.launch {
+            val msgs = repository.getMessages(conv.id)
+            activeConversationId = conv.id
+            val newJson = JSONArray()
+            val uiMsgs = msgs.map { m ->
+                if (m.role == "user" || m.role == "assistant") {
+                    newJson.put(JSONObject().apply {
+                        put("role", if (m.role == "assistant") "model" else "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", m.content)))
+                    })
+                }
+                ChatMessageUi(
+                    id = m.id,
+                    role = m.role,
+                    content = m.content,
+                    specialistMode = runCatching { SpecialistMode.valueOf(m.specialistMode) }
+                        .getOrDefault(SpecialistMode.REASONING),
+                    timestamp = m.timestamp
+                )
+            }
+            conversationHistoryJson = newJson
+            _messages.value = uiMsgs
+            _selectedTab.value = 0
+            _effects.tryEmit(UiEffect.Toast("Resumed '${conv.title}'."))
+        }
+    }
+
+    fun consolidateConversationMemories(conv: ConversationEntity) {
+        viewModelScope.launch {
+            val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
+            val model = settings.value.preferredTextModelId
+            if (key.isBlank() || model.isBlank()) {
+                _effects.tryEmit(UiEffect.Toast("Configure Gemini key & model in System tab first."))
+                return@launch
+            }
+            val msgs = repository.getMessages(conv.id)
+            if (msgs.isEmpty()) {
+                _effects.tryEmit(UiEffect.Toast("Conversation has no messages to distill."))
+                return@launch
+            }
+            val transcript = msgs.joinToString("\n") { "${it.role.uppercase()}: ${it.content}" }
+            val prompt = com.example.ai.MemoryConsolidator.buildConsolidationPrompt(transcript)
+            val payload = JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            })
+            val res = geminiRest.generateTurn(key, model, "You extract concise personal memories as JSON.", payload, includeTools = false)
+            if (res.error != null) {
+                _effects.tryEmit(UiEffect.Toast("Consolidation failed: ${res.error}"))
+                return@launch
+            }
+            val extracted = com.example.ai.MemoryConsolidator.parseExtractedMemories(res.text)
+            var saved = 0
+            extracted.forEach { em ->
+                repository.saveMemorySmart(em.category, em.content, em.tags, confirmed = false, confidence = 0.72f)
+                saved++
+            }
+            sfx.playVerifiedChime()
+            _effects.tryEmit(UiEffect.Toast("Distilled $saved inferred memories from '${conv.title}'."))
+        }
+    }
+
     fun exportArchive() {
         viewModelScope.launch {
             val json = repository.exportArchiveJson()
@@ -735,12 +1052,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.deleteNote(id) }
     }
 
-    fun createReminder(title: String, minutes: Int) {
+    fun createReminder(title: String, minutes: Int, repeatRule: String = "NONE") {
         viewModelScope.launch {
             actionExecutor.execute(
                 com.example.ai.ToolCallRequest(
                     name = "schedule_reminder",
-                    argsJson = JSONObject().put("title", title).put("minutes_from_now", minutes).toString()
+                    argsJson = JSONObject()
+                        .put("title", title)
+                        .put("minutes_from_now", minutes)
+                        .put("repeat_rule", repeatRule)
+                        .toString()
                 ),
                 settings.value,
                 SpecialistMode.SCHEDULING.name
@@ -756,6 +1077,213 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.clearNotifications() }
     }
 
+    // Voice Memos
+    fun toggleVoiceMemoRecording(title: String = "Voice Memo") {
+        if (_isRecordingMemo.value) {
+            val recorded = memoRecorder.stop()
+            _isRecordingMemo.value = false
+            if (recorded != null) {
+                viewModelScope.launch {
+                    val memoId = repository.createVoiceMemo(title, recorded.file.absolutePath, recorded.durationSec)
+                    sfx.playVerifiedChime()
+                    _effects.tryEmit(UiEffect.Toast("Saved ${recorded.durationSec}s memo. Transcribing..."))
+                    val saved = repository.getVoiceMemos(10).firstOrNull { it.id == memoId }
+                    if (saved != null) transcribeVoiceMemo(saved)
+                }
+            }
+        } else {
+            val hasMic = ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
+                requestRuntimePermissions()
+                return
+            }
+            memoRecorder.start().fold(
+                onSuccess = {
+                    _isRecordingMemo.value = true
+                    sfx.playWakeChime()
+                    _effects.tryEmit(UiEffect.Toast("Recording voice memo..."))
+                },
+                onFailure = {
+                    _effects.tryEmit(UiEffect.Toast("Recorder error: ${it.message}"))
+                }
+            )
+        }
+    }
+
+    fun transcribeVoiceMemo(memo: com.example.data.VoiceMemoEntity) {
+        viewModelScope.launch {
+            val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
+            val model = settings.value.preferredTextModelId
+            if (key.isBlank() || model.isBlank()) {
+                _effects.tryEmit(UiEffect.Toast("Configure Gemini key to transcribe memos."))
+                return@launch
+            }
+            val b64 = com.example.media.VoiceMemoRecorder.readFileBase64(memo.filePath)
+            if (b64 == null) {
+                _effects.tryEmit(UiEffect.Toast("Audio file unavailable or too large."))
+                return@launch
+            }
+            val res = geminiRest.transcribeAudioMemo(key, model, b64)
+            if (res.error != null) {
+                _effects.tryEmit(UiEffect.Toast("Transcription error: ${res.error}"))
+                return@launch
+            }
+            val cleaned = res.text.replace(Regex("```json|```"), "").trim()
+            val obj = runCatching { JSONObject(cleaned) }.getOrNull()
+            val transcript = obj?.optString("transcript").orEmpty().ifBlank { cleaned }
+            val summary = obj?.optString("summary").orEmpty()
+            val actions = obj?.optJSONArray("actionItems")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.joinToString("\n")
+            }.orEmpty()
+            repository.updateVoiceMemo(memo.copy(transcript = transcript, summary = summary, actionItems = actions))
+            sfx.playVerifiedChime()
+            _effects.tryEmit(UiEffect.Toast("Memo transcribed."))
+        }
+    }
+
+    fun addMemoTasksToNotes(memo: com.example.data.VoiceMemoEntity) {
+        viewModelScope.launch {
+            val lines = memo.actionItems.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            lines.forEach { repository.createNote(it, "From voice memo: ${memo.title}", isTask = true) }
+            _effects.tryEmit(UiEffect.Toast("Added ${lines.size} task(s) to Notes."))
+        }
+    }
+
+    fun deleteVoiceMemo(id: Long) {
+        viewModelScope.launch {
+            repository.getVoiceMemos(100).firstOrNull { it.id == id }?.let {
+                runCatching { java.io.File(it.filePath).delete() }
+            }
+            repository.deleteVoiceMemo(id)
+        }
+    }
+
+    // Habits
+    fun createHabit(name: String, targetPerDay: Int) {
+        viewModelScope.launch { repository.createHabit(name, targetPerDay) }
+    }
+
+    fun checkInHabit(habit: com.example.data.HabitEntity) {
+        viewModelScope.launch {
+            val updated = repository.logHabitCheckIn(habit)
+            sfx.playVerifiedChime()
+            _effects.tryEmit(UiEffect.Toast("${updated.name}: ${updated.doneToday}/${updated.targetPerDay} (${updated.streak}d streak)"))
+        }
+    }
+
+    fun deleteHabit(id: Long) {
+        viewModelScope.launch { repository.deleteHabit(id) }
+    }
+
+    // Expenses
+    fun logExpenseQuick(title: String, amount: Double, currency: String, category: String) {
+        viewModelScope.launch {
+            repository.logExpense(title, amount, currency, category)
+            sfx.playActionTick()
+        }
+    }
+
+    fun deleteExpense(id: Long) {
+        viewModelScope.launch { repository.deleteExpense(id) }
+    }
+
+    // Place / Wi-Fi Triggers
+    fun createPlaceTrigger(name: String, type: String, wifiSsid: String, actionMessage: String, protocolName: String) {
+        viewModelScope.launch {
+            actionExecutor.execute(
+                com.example.ai.ToolCallRequest(
+                    name = "add_place_trigger",
+                    argsJson = JSONObject()
+                        .put("name", name)
+                        .put("trigger_type", type)
+                        .put("wifi_ssid", wifiSsid)
+                        .put("action_message", actionMessage)
+                        .put("protocol_name", protocolName)
+                        .toString()
+                ),
+                settings.value,
+                SpecialistMode.PHONE_CONTROL.name
+            )
+        }
+    }
+
+    fun togglePlaceTrigger(trigger: com.example.data.PlaceTriggerEntity) {
+        viewModelScope.launch { repository.updatePlaceTrigger(trigger.copy(enabled = !trigger.enabled)) }
+    }
+
+    fun deletePlaceTrigger(id: Long) {
+        viewModelScope.launch { repository.deletePlaceTrigger(id) }
+    }
+
+    fun runSmartTriggersNow() {
+        viewModelScope.launch {
+            com.example.system.SmartTriggerRunner.checkPlaceAndCalendarTriggers(ctx, settings.value)
+            _effects.tryEmit(UiEffect.Toast("Checked Wi-Fi, place & calendar DND triggers."))
+        }
+    }
+
+    // Encrypted Backup & Restore
+    fun requestExportEncryptedBackup(passphrase: String) {
+        if (passphrase.length < 6) {
+            _backupStatus.value = "Passphrase must be at least 6 characters."
+            return
+        }
+        _effects.tryEmit(UiEffect.RequestExportBackup(passphrase))
+    }
+
+    fun requestImportEncryptedBackup(passphrase: String) {
+        if (passphrase.isEmpty()) {
+            _backupStatus.value = "Enter your backup passphrase first."
+            return
+        }
+        _effects.tryEmit(UiEffect.RequestImportBackup(passphrase))
+    }
+
+    fun exportEncryptedBackupToUri(uri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            runCatching {
+                val archive = repository.exportArchiveJson()
+                val wrapped = JSONObject(archive).put("protocolsJson", settings.value.protocolsJson).toString()
+                val encrypted = com.example.core.EncryptedBackupManager.encrypt(wrapped, passphrase)
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray(Charsets.UTF_8)) }
+                    ?: error("Unable to open destination file.")
+            }.fold(
+                onSuccess = {
+                    _backupStatus.value = "Encrypted AES-256-GCM backup exported."
+                    sfx.playVerifiedChime()
+                },
+                onFailure = {
+                    _backupStatus.value = "Export failed: ${it.message}"
+                    sfx.playAlertTone()
+                }
+            )
+        }
+    }
+
+    fun importEncryptedBackupFromUri(uri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            runCatching {
+                val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Unable to read backup file.")
+                val plain = com.example.core.EncryptedBackupManager.decrypt(raw, passphrase).getOrThrow()
+                val count = repository.importArchiveJson(plain)
+                val protoJson = JSONObject(plain).optString("protocolsJson")
+                if (protoJson.isNotBlank()) updateSettings { it.copy(protocolsJson = protoJson) }
+                count
+            }.fold(
+                onSuccess = { count ->
+                    _backupStatus.value = "Restored $count records from encrypted backup."
+                    sfx.playVerifiedChime()
+                },
+                onFailure = {
+                    _backupStatus.value = "Restore failed (wrong passphrase or corrupt file)."
+                    sfx.playAlertTone()
+                }
+            )
+        }
+    }
+
     fun handleDeepLink(intent: Intent?) {
         intent ?: return
         val action = intent.action.orEmpty()
@@ -768,7 +1296,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         when (uri.host?.lowercase()) {
             "voice" -> triggerVoiceDictation()
             "vision" -> openCameraSheet()
-            "briefing" -> runInteractiveBriefing("MORNING")
+            "desk" -> openDeskHud()
+            "drive" -> openDrivingHud()
+            "briefing" -> runInteractiveBriefing(uri.getQueryParameter("kind")?.uppercase() ?: "MORNING")
             "protocol" -> {
                 val name = uri.getQueryParameter("name").orEmpty()
                 val match = ProtocolEngine.matchProtocol(ProtocolEngine.decode(settings.value.protocolsJson), name)
@@ -786,6 +1316,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             JarvisExternalEvent.TriggerVoice -> triggerVoiceDictation()
             JarvisExternalEvent.TriggerVision -> openCameraSheet()
             JarvisExternalEvent.TriggerBriefing -> runInteractiveBriefing("MORNING")
+            JarvisExternalEvent.OpenDeskHud -> openDeskHud()
+            JarvisExternalEvent.OpenDrivingHud -> openDrivingHud()
             is JarvisExternalEvent.RunProtocol -> {
                 val match = ProtocolEngine.matchProtocol(ProtocolEngine.decode(settings.value.protocolsJson), event.name)
                 if (match != null) runProtocol(match)
@@ -841,6 +1373,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        memoRecorder.stopAndDiscard()
         liveClient.disconnect()
         voiceEngine.shutdown()
         super.onCleared()

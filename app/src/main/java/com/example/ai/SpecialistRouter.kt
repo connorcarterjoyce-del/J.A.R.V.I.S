@@ -22,7 +22,7 @@ object SpecialistRouter {
                 text,
                 "battery", "diagnostics", "system status", "permissions", "bluetooth",
                 "network status", "which model", "discovered models", "accessibility status",
-                "health check", "status report"
+                "health check", "status report", "ram", "storage", "memory free", "disk space"
             )
         ) {
             return SpecialistMode.SYSTEM_DIAGNOSTICS
@@ -40,7 +40,7 @@ object SpecialistRouter {
         if (containsAny(
                 text,
                 "text ", "send message", "whatsapp", "email ", "mail ", "call ", "phone ",
-                "dial ", "reply to", "message ", "draft a message", "contact "
+                "dial ", "reply to", "message ", "draft a message", "contact ", "triage", "inbox"
             )
         ) {
             return SpecialistMode.COMMUNICATIONS
@@ -50,7 +50,7 @@ object SpecialistRouter {
                 text,
                 "calendar", "schedule", "meeting", "appointment", "alarm", "timer",
                 "remind me", "reminder", "morning briefing", "evening summary", "briefing",
-                "conflict", "free tomorrow", "wake me"
+                "conflict", "free tomorrow", "wake me", "world clock", "time in "
             )
         ) {
             return SpecialistMode.SCHEDULING
@@ -59,10 +59,13 @@ object SpecialistRouter {
         if (containsAny(
                 text,
                 "open ", "launch ", "turn on", "turn off", "flashlight", "torch", "brightness",
-                "volume", "mute", "pause music", "play music", "skip track", "swipe", "scroll",
+                "volume", "mute", "pause music", "play music", "play ", "skip track", "swipe", "scroll",
                 "tap ", "go home", "go back", "screenshot", "quick settings", "protocol",
                 "focus mode", "driving mode", "evening mode", "home assistant", "lights",
-                "thermostat", "lock the", "unlock the", "replay skill", "settings", "wifi", "nfc"
+                "thermostat", "lock the", "unlock the", "replay skill", "settings", "wifi", "nfc",
+                "clipboard", "dnd", "do not disturb", "silent mode", "vibrate mode", "ringer",
+                "navigate to", "directions to", "where did i park", "parked", "parking spot", "nearby",
+                "place trigger", "wifi trigger", "geofence"
             )
         ) {
             return SpecialistMode.PHONE_CONTROL
@@ -71,7 +74,8 @@ object SpecialistRouter {
         if (containsAny(
                 text,
                 "note ", "take a note", "to-do", "todo", "task list", "checklist",
-                "plan my", "add task", "complete task", "delete note", "roadmap", "outline"
+                "plan my", "add task", "complete task", "delete note", "roadmap", "outline",
+                "habit", "streak", "expense", "spent ", "receipt", "voice memo"
             )
         ) {
             return SpecialistMode.TASK_PLANNING
@@ -80,7 +84,8 @@ object SpecialistRouter {
         if (containsAny(
                 text,
                 "search", "look up", "latest news", "headlines", "weather", "who won",
-                "stock price", "score", "current", "today's news", "research", "google", "what happened"
+                "stock price", "score", "current", "today's news", "research", "google", "what happened",
+                "forecast", "define ", "definition", "convert ", "exchange rate", "summarize http", "read http"
             )
         ) {
             return SpecialistMode.RESEARCH

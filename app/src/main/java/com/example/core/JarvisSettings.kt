@@ -57,6 +57,18 @@ data class JarvisSettings(
     val soundEffectsEnabled: Boolean = true,
     val extraExcludedPackages: String = "",
     val protocolsJson: String = "",
+    val requireBiometricForSensitive: Boolean = true,
+    val morningBriefEnabled: Boolean = false,
+    val morningBriefHour: Int = 7,
+    val morningBriefMinute: Int = 30,
+    val eveningBriefEnabled: Boolean = false,
+    val eveningBriefHour: Int = 21,
+    val eveningBriefMinute: Int = 30,
+    val autoDriveBluetoothName: String = "",
+    val autoDriveProtocolName: String = "Driving",
+    val autoDeskHudOnCharge: Boolean = false,
+    val calendarAutoDndEnabled: Boolean = false,
+    val streamingEnabled: Boolean = true,
     val lastBatteryRemarkMs: Long = 0L,
     val lastLateNightRemarkMs: Long = 0L
 ) {
@@ -102,7 +114,19 @@ class JarvisSettingsStore(private val context: Context) {
             bezelGlowEnabled = p[Keys.BEZEL_GLOW_ENABLED] ?: true,
             soundEffectsEnabled = p[Keys.SFX_ENABLED] ?: true,
             extraExcludedPackages = p[Keys.EXTRA_EXCLUDED_PACKAGES] ?: "",
-            protocolsJson = p[Keys.PROTOCOLS_JSON] ?: ""
+            protocolsJson = p[Keys.PROTOCOLS_JSON] ?: "",
+            requireBiometricForSensitive = p[Keys.BIOMETRIC_SENSITIVE] ?: true,
+            morningBriefEnabled = p[Keys.MORNING_BRIEF_ENABLED] ?: false,
+            morningBriefHour = p[Keys.MORNING_BRIEF_HOUR] ?: 7,
+            morningBriefMinute = p[Keys.MORNING_BRIEF_MIN] ?: 30,
+            eveningBriefEnabled = p[Keys.EVENING_BRIEF_ENABLED] ?: false,
+            eveningBriefHour = p[Keys.EVENING_BRIEF_HOUR] ?: 21,
+            eveningBriefMinute = p[Keys.EVENING_BRIEF_MIN] ?: 30,
+            autoDriveBluetoothName = p[Keys.AUTO_DRIVE_BT] ?: "",
+            autoDriveProtocolName = p[Keys.AUTO_DRIVE_PROTO] ?: "Driving",
+            autoDeskHudOnCharge = p[Keys.AUTO_DESK_ON_CHARGE] ?: false,
+            calendarAutoDndEnabled = p[Keys.CALENDAR_AUTO_DND] ?: false,
+            streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true
         )
     }
 
@@ -141,7 +165,19 @@ class JarvisSettingsStore(private val context: Context) {
                 bezelGlowEnabled = p[Keys.BEZEL_GLOW_ENABLED] ?: true,
                 soundEffectsEnabled = p[Keys.SFX_ENABLED] ?: true,
                 extraExcludedPackages = p[Keys.EXTRA_EXCLUDED_PACKAGES] ?: "",
-                protocolsJson = p[Keys.PROTOCOLS_JSON] ?: ""
+                protocolsJson = p[Keys.PROTOCOLS_JSON] ?: "",
+                requireBiometricForSensitive = p[Keys.BIOMETRIC_SENSITIVE] ?: true,
+                morningBriefEnabled = p[Keys.MORNING_BRIEF_ENABLED] ?: false,
+                morningBriefHour = p[Keys.MORNING_BRIEF_HOUR] ?: 7,
+                morningBriefMinute = p[Keys.MORNING_BRIEF_MIN] ?: 30,
+                eveningBriefEnabled = p[Keys.EVENING_BRIEF_ENABLED] ?: false,
+                eveningBriefHour = p[Keys.EVENING_BRIEF_HOUR] ?: 21,
+                eveningBriefMinute = p[Keys.EVENING_BRIEF_MIN] ?: 30,
+                autoDriveBluetoothName = p[Keys.AUTO_DRIVE_BT] ?: "",
+                autoDriveProtocolName = p[Keys.AUTO_DRIVE_PROTO] ?: "Driving",
+                autoDeskHudOnCharge = p[Keys.AUTO_DESK_ON_CHARGE] ?: false,
+                calendarAutoDndEnabled = p[Keys.CALENDAR_AUTO_DND] ?: false,
+                streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true
             )
             val next = transform(current)
             p[Keys.ONBOARDING_COMPLETE] = next.onboardingComplete
@@ -169,6 +205,18 @@ class JarvisSettingsStore(private val context: Context) {
             p[Keys.SFX_ENABLED] = next.soundEffectsEnabled
             p[Keys.EXTRA_EXCLUDED_PACKAGES] = next.extraExcludedPackages.trim()
             p[Keys.PROTOCOLS_JSON] = next.protocolsJson
+            p[Keys.BIOMETRIC_SENSITIVE] = next.requireBiometricForSensitive
+            p[Keys.MORNING_BRIEF_ENABLED] = next.morningBriefEnabled
+            p[Keys.MORNING_BRIEF_HOUR] = next.morningBriefHour.coerceIn(0, 23)
+            p[Keys.MORNING_BRIEF_MIN] = next.morningBriefMinute.coerceIn(0, 59)
+            p[Keys.EVENING_BRIEF_ENABLED] = next.eveningBriefEnabled
+            p[Keys.EVENING_BRIEF_HOUR] = next.eveningBriefHour.coerceIn(0, 23)
+            p[Keys.EVENING_BRIEF_MIN] = next.eveningBriefMinute.coerceIn(0, 59)
+            p[Keys.AUTO_DRIVE_BT] = next.autoDriveBluetoothName.trim()
+            p[Keys.AUTO_DRIVE_PROTO] = next.autoDriveProtocolName.trim().ifBlank { "Driving" }
+            p[Keys.AUTO_DESK_ON_CHARGE] = next.autoDeskHudOnCharge
+            p[Keys.CALENDAR_AUTO_DND] = next.calendarAutoDndEnabled
+            p[Keys.STREAMING_ENABLED] = next.streamingEnabled
         }
     }
 
@@ -198,5 +246,17 @@ class JarvisSettingsStore(private val context: Context) {
         val SFX_ENABLED = booleanPreferencesKey("sfx_enabled")
         val EXTRA_EXCLUDED_PACKAGES = stringPreferencesKey("extra_excluded_packages")
         val PROTOCOLS_JSON = stringPreferencesKey("protocols_json")
+        val BIOMETRIC_SENSITIVE = booleanPreferencesKey("biometric_sensitive")
+        val MORNING_BRIEF_ENABLED = booleanPreferencesKey("morning_brief_enabled")
+        val MORNING_BRIEF_HOUR = intPreferencesKey("morning_brief_hour")
+        val MORNING_BRIEF_MIN = intPreferencesKey("morning_brief_min")
+        val EVENING_BRIEF_ENABLED = booleanPreferencesKey("evening_brief_enabled")
+        val EVENING_BRIEF_HOUR = intPreferencesKey("evening_brief_hour")
+        val EVENING_BRIEF_MIN = intPreferencesKey("evening_brief_min")
+        val AUTO_DRIVE_BT = stringPreferencesKey("auto_drive_bt")
+        val AUTO_DRIVE_PROTO = stringPreferencesKey("auto_drive_proto")
+        val AUTO_DESK_ON_CHARGE = booleanPreferencesKey("auto_desk_on_charge")
+        val CALENDAR_AUTO_DND = booleanPreferencesKey("calendar_auto_dnd")
+        val STREAMING_ENABLED = booleanPreferencesKey("streaming_enabled")
     }
 }

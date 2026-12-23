@@ -34,7 +34,7 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Executes all 31 declared Jarvis tools natively first, falling back to AccessibilityService,
+ * Executes all 60 declared Jarvis tools natively first, falling back to AccessibilityService,
  * enforcing confirmation gates and logging every action to Room.
  */
 class DeviceActionExecutor(
@@ -47,6 +47,7 @@ class DeviceActionExecutor(
     private val awaitConfirmation: suspend (ConfirmationRequest) -> Boolean,
     private val onProtocolBriefing: (String) -> Unit = {}
 ) {
+    private val smartUtilities = SmartUtilitiesExecutor(context, repository)
 
     suspend fun execute(
         call: ToolCallRequest,
@@ -55,7 +56,9 @@ class DeviceActionExecutor(
     ): ToolExecutionResult {
         val start = System.currentTimeMillis()
         val args = runCatching { JSONObject(call.argsJson) }.getOrDefault(JSONObject())
-        val result = when (call.name) {
+        val result = if (smartUtilities.handles(call.name)) {
+            smartUtilities.execute(call.name, args, settings)
+        } else when (call.name) {
             "launch_app" -> execLaunchApp(args)
             "read_screen" -> execReadScreen(settings)
             "tap_element" -> execTapElement(args)
@@ -87,6 +90,8 @@ class DeviceActionExecutor(
             "home_assistant_list_entities" -> execHaList(args, settings)
             "home_assistant_control" -> execHaControl(args, settings)
             "activate_protocol" -> execActivateProtocol(args, settings)
+            "highlight_target" -> execHighlightTarget(args)
+            "reply_to_notification" -> execReplyToNotification(args)
             else -> ToolExecutionResult(
                 call.name,
                 jsonErr("Unknown tool: ${call.name}"),
@@ -552,34 +557,57 @@ class DeviceActionExecutor(
     private suspend fun execScheduleReminder(args: JSONObject): ToolExecutionResult {
         val title = args.optString("title", "Jarvis Reminder")
         val detail = args.optString("detail")
+        val repeatRule = JarvisRepository.normalizeRepeatRule(args.optString("repeat_rule", "NONE"))
         val triggerAt = if (args.has("trigger_epoch_ms") && args.optLong("trigger_epoch_ms") > System.currentTimeMillis()) {
             args.optLong("trigger_epoch_ms")
         } else {
             System.currentTimeMillis() + args.optInt("minutes_from_now", 15).coerceAtLeast(1) * 60_000L
         }
-        val id = repository.scheduleTask(title, detail, triggerAt, "REMINDER")
-        scheduleAlarm(id, title, detail, triggerAt)
+        val id = repository.scheduleTask(title, detail, triggerAt, "REMINDER", repeatRule)
+        BriefingAlarmReceiver.scheduleReminderAlarm(context, id, title, detail, triggerAt, repeatRule)
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(triggerAt))
-        return ToolExecutionResult("schedule_reminder", jsonOk("Scheduled reminder #$id for $timeStr"), "OK", "Reminder at $timeStr")
+        val suffix = if (repeatRule != "NONE") " ($repeatRule)" else ""
+        return ToolExecutionResult("schedule_reminder", jsonOk("Scheduled reminder #$id for $timeStr$suffix"), "OK", "Reminder at $timeStr$suffix")
     }
 
-    private fun scheduleAlarm(id: Long, title: String, detail: String, triggerAtMs: Long) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intent = Intent(context, BriefingAlarmReceiver::class.java).apply {
-            putExtra("title", title)
-            putExtra("detail", detail)
-            putExtra("task_id", id)
+    private suspend fun execReplyToNotification(args: JSONObject): ToolExecutionResult {
+        val query = args.optString("target_query").trim()
+        val message = args.optString("message").trim()
+        if (message.isBlank()) {
+            return ToolExecutionResult("reply_to_notification", jsonErr("Reply message is empty."), "ERROR", "Empty reply")
         }
-        val pi = PendingIntent.getBroadcast(
-            context, id.toInt(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val target = JarvisNotificationListenerService.findReplyTarget(query)
+            ?: return ToolExecutionResult(
+                "reply_to_notification",
+                jsonErr("No replyable notification found matching '$query'. Ensure Notification Listener is enabled."),
+                "ERROR",
+                "No reply target"
+            )
+        val approved = awaitConfirmation(
+            ConfirmationRequest(
+                id = UUID.randomUUID().toString(),
+                toolName = "reply_to_notification",
+                title = "Reply to ${target.title} (${target.appLabel})",
+                detail = message,
+                argsJson = args.toString()
+            )
         )
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
-            }
+        if (!approved) {
+            return ToolExecutionResult("reply_to_notification", jsonErr("Reply cancelled by user."), "DENIED", "Reply cancelled")
         }
+        return JarvisNotificationListenerService.sendInlineReply(context, target, message).fold(
+            onSuccess = {
+                ToolExecutionResult(
+                    "reply_to_notification",
+                    jsonOk("Sent inline reply to ${target.title} via ${target.appLabel}"),
+                    "CONFIRMED",
+                    "Replied to ${target.title}"
+                )
+            },
+            onFailure = {
+                ToolExecutionResult("reply_to_notification", jsonErr(it.message ?: "Inline reply failed"), "ERROR", "Reply failed")
+            }
+        )
     }
 
     private suspend fun execRecallScreenHistory(args: JSONObject): ToolExecutionResult {
@@ -755,6 +783,20 @@ class DeviceActionExecutor(
             put("announcement", report.announcement)
         }
         return ToolExecutionResult("activate_protocol", obj.toString(), "OK", "Protocol ${report.protocolName} activated")
+    }
+
+    private fun execHighlightTarget(args: JSONObject): ToolExecutionResult {
+        val x = args.optDouble("x_norm", 0.5)
+        val y = args.optDouble("y_norm", 0.5)
+        val label = args.optString("label", "TARGET")
+        val callout = com.example.ai.VisionCallout.fromCoordinates(x, y, label)
+        com.example.system.JarvisAppStateBus.addVisionCallout(callout)
+        return ToolExecutionResult(
+            "highlight_target",
+            jsonOk("Highlighted '${callout.label}' at (${"%.2f".format(callout.xNorm)}, ${"%.2f".format(callout.yNorm)})"),
+            "OK",
+            "Target: ${callout.label}"
+        )
     }
 
     private fun jsonOk(message: String): String = JSONObject().put("ok", true).put("message", message).toString()

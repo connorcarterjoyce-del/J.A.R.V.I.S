@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
@@ -25,6 +26,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private val viewModel: JarvisViewModel by viewModels()
+    private var pendingBackupPassphrase: String = ""
 
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -52,6 +54,40 @@ class MainActivity : ComponentActivity() {
             .orEmpty()
         if (spoken.isNotBlank()) {
             viewModel.sendCommand(spoken, speakReply = true)
+        }
+    }
+
+    // Zero-permission Photo Picker (Play-policy compliant)
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.attachUri(uri)
+    }
+
+    // Zero-permission SAF Document Picker (PDF / TXT / MD / CSV / JSON)
+    private val documentPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.attachUri(uri)
+    }
+
+    // Encrypted Backup Export (SAF CreateDocument)
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && pendingBackupPassphrase.isNotEmpty()) {
+            viewModel.exportEncryptedBackupToUri(uri, pendingBackupPassphrase)
+            pendingBackupPassphrase = ""
+        }
+    }
+
+    // Encrypted Backup Restore (SAF OpenDocument)
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && pendingBackupPassphrase.isNotEmpty()) {
+            viewModel.importEncryptedBackupFromUri(uri, pendingBackupPassphrase)
+            pendingBackupPassphrase = ""
         }
     }
 
@@ -88,6 +124,30 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         UiEffect.LaunchSpeechDictation -> launchDictation()
+                        UiEffect.PickPhoto -> {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                        UiEffect.PickDocument -> {
+                            documentPickerLauncher.launch(arrayOf("application/pdf", "text/*"))
+                        }
+                        is UiEffect.RequestExportBackup -> {
+                            pendingBackupPassphrase = eff.passphrase
+                            exportBackupLauncher.launch("jarvis-backup.jvbak.json")
+                        }
+                        is UiEffect.RequestImportBackup -> {
+                            pendingBackupPassphrase = eff.passphrase
+                            importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                        }
+                        is UiEffect.RequestBiometricConfirm -> {
+                            lifecycleScope.launch {
+                                val ok = com.example.system.BiometricGateController.authenticate(
+                                    this@MainActivity, eff.title, eff.subtitle
+                                )
+                                viewModel.completeConfirmation(eff.requestId, ok)
+                            }
+                        }
                         is UiEffect.ShareText -> {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/json"
@@ -131,5 +191,17 @@ class MainActivity : ComponentActivity() {
             .onFailure {
                 Toast.makeText(this, "Speech recognizer unavailable on this device.", Toast.LENGTH_SHORT).show()
             }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        return when (keyCode) {
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+            android.view.KeyEvent.KEYCODE_VOICE_ASSIST,
+            android.view.KeyEvent.KEYCODE_BUTTON_THUMBR -> {
+                viewModel.triggerVoiceDictation()
+                true
+            }
+            else -> super.onKeyDown(keyCode, event)
+        }
     }
 }

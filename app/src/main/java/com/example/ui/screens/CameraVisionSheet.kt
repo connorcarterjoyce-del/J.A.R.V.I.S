@@ -119,9 +119,11 @@ import kotlin.math.roundToInt
 fun CameraVisionSheet(
     liveConnected: Boolean,
     latestReply: String,
+    callouts: List<com.example.ai.VisionCallout> = emptyList(),
     onStartLiveVision: () -> Unit,
     onSendLiveFrame: (String) -> Unit,
     onAnalyzeSnapshot: (String, String) -> Unit,
+    onClearCallouts: () -> Unit = {},
     onInterrupt: () -> Unit,
     onStopAndClose: () -> Unit
 ) {
@@ -330,6 +332,48 @@ fun CameraVisionSheet(
             drawCircle(hudColor.copy(alpha = 0.45f), r * 0.55f, Offset(cx, cy), style = Stroke(1.8f))
             drawLine(hudColor, Offset(cx - 18f, cy), Offset(cx + 18f, cy), 2f)
             drawLine(hudColor, Offset(cx, cy - 18f), Offset(cx, cy + 18f), 2f)
+
+            // Holographic targeting callouts returned by highlight_target
+            val nowMs = System.currentTimeMillis()
+            callouts.filterNot { it.isExpired(nowMs) }.forEach { c ->
+                val tx = c.xNorm * w
+                val ty = c.yNorm * h
+                drawCircle(EmeraldVerified.copy(alpha = 0.22f), 46f, Offset(tx, ty))
+                drawCircle(EmeraldVerified, 46f, Offset(tx, ty), style = Stroke(3.2f))
+                drawCircle(IceCyan, 8f, Offset(tx, ty))
+                drawLine(EmeraldVerified, Offset(tx + 34f, ty - 34f), Offset(tx + 96f, ty - 66f), 2.5f)
+                drawLine(EmeraldVerified, Offset(tx + 96f, ty - 66f), Offset(tx + 170f, ty - 66f), 2.5f)
+            }
+        }
+
+        // Crisp Compose text badges matching Canvas callout leader lines
+        val activeCallouts = callouts.filterNot { it.isExpired() }
+        if (activeCallouts.isNotEmpty()) {
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val maxW = maxWidth
+                val maxH = maxHeight
+                activeCallouts.forEach { c ->
+                    Surface(
+                        onClick = onClearCallouts,
+                        shape = RoundedCornerShape(8.dp),
+                        color = AbyssNavy.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, EmeraldVerified),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(
+                                start = (maxW * c.xNorm).coerceIn(12.dp, (maxW - 140.dp).coerceAtLeast(12.dp)),
+                                top = (maxH * c.yNorm - 42.dp).coerceIn(96.dp, (maxH - 220.dp).coerceAtLeast(96.dp))
+                            )
+                    ) {
+                        Text(
+                            text = c.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldVerified,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Top Telemetry Bar
@@ -461,21 +505,54 @@ fun CameraVisionSheet(
             }
 
             if (!isLiveMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("What's this?", "Read this", "Spot the error").forEach { prompt ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("What's this?", "Read this", "Spot the error").forEach { prompt ->
+                            OutlinedButton(
+                                onClick = { captureSnapshot(prompt) },
+                                border = BorderStroke(1.dp, ElectricCyan),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = AbyssNavy.copy(alpha = 0.78f),
+                                    contentColor = IceCyan
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(prompt, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
-                            onClick = { captureSnapshot(prompt) },
-                            border = BorderStroke(1.dp, ElectricCyan),
+                            onClick = {
+                                captureSnapshot("Scan any QR code, barcode, Wi-Fi code, URL, or tracking number visible and return the exact decoded value cleanly.")
+                            },
+                            border = BorderStroke(1.dp, EmeraldVerified),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = AbyssNavy.copy(alpha = 0.78f),
-                                contentColor = IceCyan
+                                containerColor = AbyssNavy.copy(alpha = 0.82f),
+                                contentColor = EmeraldVerified
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("camera_scan_qr_btn")
                         ) {
-                            Text(prompt, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text("SCAN QR / BARCODE", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                captureSnapshot("Extract all text, totals, dates, contact details, or action items (OCR) accurately from this receipt, card, or whiteboard.")
+                            },
+                            border = BorderStroke(1.dp, AmberWarning),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = AbyssNavy.copy(alpha = 0.82f),
+                                contentColor = AmberWarning
+                            ),
+                            modifier = Modifier.weight(1f).testTag("camera_ocr_btn")
+                        ) {
+                            Text("OCR / RECEIPT", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }

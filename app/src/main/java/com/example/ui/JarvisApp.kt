@@ -64,6 +64,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val showCamera by viewModel.showCameraSheet.collectAsStateWithLifecycle()
+    val showDeskHud by viewModel.showDeskHud.collectAsStateWithLifecycle()
+    val showDrivingHud by viewModel.showDrivingHud.collectAsStateWithLifecycle()
+    val visionCallouts by viewModel.visionCallouts.collectAsStateWithLifecycle()
     val runtimeMode by viewModel.runtimeMode.collectAsStateWithLifecycle()
     val statusLine by viewModel.statusLine.collectAsStateWithLifecycle()
     val specialist by viewModel.activeSpecialist.collectAsStateWithLifecycle()
@@ -88,6 +91,13 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val actionLogs by viewModel.actionLogs.collectAsStateWithLifecycle()
+    val habits by viewModel.habits.collectAsStateWithLifecycle()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
+    val placeTriggers by viewModel.placeTriggers.collectAsStateWithLifecycle()
+    val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
+    val isRecordingMemo by viewModel.isRecordingMemo.collectAsStateWithLifecycle()
+    val backupStatus by viewModel.backupStatus.collectAsStateWithLifecycle()
     val activeVoiceLabel by viewModel.activeVoiceLabel.collectAsStateWithLifecycle()
     val latestVisionReply by viewModel.latestVisionReply.collectAsStateWithLifecycle()
     val keyTick by viewModel.keyMaskTick.collectAsStateWithLifecycle()
@@ -121,11 +131,41 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         CameraVisionSheet(
             liveConnected = liveState == LiveConnectionState.CONNECTED,
             latestReply = latestVisionReply,
+            callouts = visionCallouts,
             onStartLiveVision = { viewModel.startLiveSession(JarvisRuntimeMode.LIVE_CAMERA, "MARK VII LIVE") },
             onSendLiveFrame = { b64 -> viewModel.liveClient.sendVideoFrame(b64) },
             onAnalyzeSnapshot = { prompt, b64 -> viewModel.analyzeSnapshot(prompt, b64) },
+            onClearCallouts = { viewModel.clearVisionCallouts() },
             onInterrupt = { viewModel.liveClient.interrupt() },
             onStopAndClose = { viewModel.closeCameraSheet() }
+        )
+        return
+    }
+
+    if (showDeskHud) {
+        com.example.ui.screens.DeskHudSheet(
+            runtimeMode = runtimeMode,
+            amplitude = amplitude,
+            contextSnapshot = contextSnapshot,
+            latestNotification = notifications.firstOrNull(),
+            onVoice = { viewModel.triggerVoiceDictation() },
+            onBriefing = { viewModel.closeDeskHud(); viewModel.runInteractiveBriefing("MORNING") },
+            onClose = { viewModel.closeDeskHud() }
+        )
+        return
+    }
+
+    if (showDrivingHud) {
+        com.example.ui.screens.DrivingHudSheet(
+            runtimeMode = runtimeMode,
+            amplitude = amplitude,
+            contextSnapshot = contextSnapshot,
+            loopPaused = loopPaused,
+            onVoice = { viewModel.triggerVoiceDictation() },
+            onReadAlerts = { viewModel.readRecentAlertsAloud() },
+            onTogglePause = { viewModel.toggleLoopPause() },
+            onEmergencyStop = { viewModel.emergencyStop() },
+            onClose = { viewModel.closeDrivingHud() }
         )
         return
     }
@@ -170,7 +210,13 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     onToggleLoopPause = { viewModel.toggleLoopPause() },
                     onEmergencyStop = { viewModel.emergencyStop() },
                     onResolveConfirmation = { id, ok -> viewModel.resolveConfirmation(id, ok) },
-                    onQuickVoiceDictate = { viewModel.triggerVoiceDictation() }
+                    onQuickVoiceDictate = { viewModel.triggerVoiceDictation() },
+                    onOpenDeskHud = { viewModel.openDeskHud() },
+                    onOpenDrivingHud = { viewModel.openDrivingHud() },
+                    pendingAttachmentName = pendingAttachment?.displayName,
+                    onPickPhoto = { viewModel.requestPickPhoto() },
+                    onPickDocument = { viewModel.requestPickDocument() },
+                    onClearAttachment = { viewModel.clearAttachment() }
                 )
 
                 1 -> BriefScreen(
@@ -188,9 +234,28 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     onCreateNote = { t, b, task -> viewModel.createNote(t, b, task) },
                     onToggleNoteComplete = { viewModel.toggleNoteComplete(it) },
                     onDeleteNote = { viewModel.deleteNote(it) },
-                    onCreateReminder = { t, m -> viewModel.createReminder(t, m) },
+                    onCreateReminder = { t, m, r -> viewModel.createReminder(t, m, r) },
                     onToggleTaskComplete = { id, c -> viewModel.toggleTaskComplete(id, c) },
-                    onClearNotifications = { viewModel.clearNotifications() }
+                    onClearNotifications = { viewModel.clearNotifications() },
+                    onRunQuickTool = { name, args -> viewModel.runQuickTool(name, args) },
+                    habits = habits,
+                    expenses = expenses,
+                    voiceMemos = voiceMemos,
+                    placeTriggers = placeTriggers,
+                    isRecordingMemo = isRecordingMemo,
+                    onToggleRecordMemo = { title -> viewModel.toggleVoiceMemoRecording(title) },
+                    onTranscribeMemo = { memo -> viewModel.transcribeVoiceMemo(memo) },
+                    onAddMemoTasks = { memo -> viewModel.addMemoTasksToNotes(memo) },
+                    onDeleteMemo = { id -> viewModel.deleteVoiceMemo(id) },
+                    onCreateHabit = { name, target -> viewModel.createHabit(name, target) },
+                    onCheckInHabit = { habit -> viewModel.checkInHabit(habit) },
+                    onDeleteHabit = { id -> viewModel.deleteHabit(id) },
+                    onLogExpense = { title, amt, cur, cat -> viewModel.logExpenseQuick(title, amt, cur, cat) },
+                    onDeleteExpense = { id -> viewModel.deleteExpense(id) },
+                    onCreatePlaceTrigger = { n, t, s, m, p -> viewModel.createPlaceTrigger(n, t, s, m, p) },
+                    onTogglePlaceTrigger = { tr -> viewModel.togglePlaceTrigger(tr) },
+                    onDeletePlaceTrigger = { id -> viewModel.deletePlaceTrigger(id) },
+                    onRunTriggersNow = { viewModel.runSmartTriggersNow() }
                 )
 
                 2 -> MemoryScreen(
@@ -207,6 +272,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     onSaveTeach = { n, d -> viewModel.saveRecordedSkill(n, d) },
                     onReplaySkill = { viewModel.replaySkill(it) },
                     onDeleteSkill = { viewModel.deleteSkill(it) },
+                    onOpenConversation = { viewModel.openConversation(it) },
+                    onConsolidateConversation = { viewModel.consolidateConversationMemories(it) },
                     onDeleteConversation = { viewModel.deleteConversation(it) }
                 )
 
@@ -232,7 +299,11 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     onToggleOrbService = { viewModel.toggleOrbService(it) },
                     onToggleWakeWordService = { viewModel.toggleWakeWordService(it) },
                     onOpenSettingsPanel = { viewModel.openSettingsPanel(it) },
-                    onRequestRuntimePermissions = { viewModel.requestRuntimePermissions() }
+                    onRequestRuntimePermissions = { viewModel.requestRuntimePermissions() },
+                    backupStatus = backupStatus,
+                    onExportEncryptedBackup = { viewModel.requestExportEncryptedBackup(it) },
+                    onImportEncryptedBackup = { viewModel.requestImportEncryptedBackup(it) },
+                    onRunTriggersNow = { viewModel.runSmartTriggersNow() }
                 )
             }
         }

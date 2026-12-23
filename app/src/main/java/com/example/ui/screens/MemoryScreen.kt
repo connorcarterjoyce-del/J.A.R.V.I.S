@@ -75,6 +75,8 @@ fun MemoryScreen(
     onSaveTeach: (String, String) -> Unit,
     onReplaySkill: (SkillEntity) -> Unit,
     onDeleteSkill: (Long) -> Unit,
+    onOpenConversation: (ConversationEntity) -> Unit = {},
+    onConsolidateConversation: (ConversationEntity) -> Unit = {},
     onDeleteConversation: (Long) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
@@ -250,10 +252,18 @@ fun MemoryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(conv.title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, maxLines = 1)
-                        Text(conv.specialistMode, style = MaterialTheme.typography.labelSmall, color = IceCyan)
+                        Text("${conv.specialistMode} • tap Resume to continue", style = MaterialTheme.typography.labelSmall, color = IceCyan)
                     }
-                    IconButton(onClick = { onDeleteConversation(conv.id) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete conversation", tint = CrimsonAlert.copy(alpha = 0.8f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onOpenConversation(conv) }) {
+                            Text("RESUME", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                        }
+                        TextButton(onClick = { onConsolidateConversation(conv) }) {
+                            Text("DISTILL", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified)
+                        }
+                        IconButton(onClick = { onDeleteConversation(conv.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete conversation", tint = CrimsonAlert.copy(alpha = 0.8f))
+                        }
                     }
                 }
             }

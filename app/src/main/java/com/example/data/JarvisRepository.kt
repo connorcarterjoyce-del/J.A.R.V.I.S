@@ -15,6 +15,10 @@ class JarvisRepository(private val dao: JarvisDao) {
     val actionLogs: Flow<List<ActionLogEntity>> = dao.observeActionLogs()
     val screenHistory: Flow<List<ScreenHistoryEntity>> = dao.observeScreenHistory()
     val skills: Flow<List<SkillEntity>> = dao.observeSkills()
+    val habits: Flow<List<HabitEntity>> = dao.observeHabits()
+    val expenses: Flow<List<ExpenseEntity>> = dao.observeExpenses()
+    val voiceMemos: Flow<List<VoiceMemoEntity>> = dao.observeVoiceMemos()
+    val placeTriggers: Flow<List<PlaceTriggerEntity>> = dao.observePlaceTriggers()
 
     fun messagesFor(conversationId: Long): Flow<List<MessageEntity>> =
         dao.observeMessages(conversationId)
@@ -112,8 +116,26 @@ class JarvisRepository(private val dao: JarvisDao) {
 
     suspend fun clearNotifications() = dao.clearNotifications()
 
-    suspend fun scheduleTask(title: String, detail: String, triggerAtMillis: Long, kind: String = "REMINDER"): Long =
-        dao.insertTask(ScheduledTaskEntity(title = title, detail = detail, triggerAtMillis = triggerAtMillis, kind = kind))
+    suspend fun scheduleTask(
+        title: String,
+        detail: String,
+        triggerAtMillis: Long,
+        kind: String = "REMINDER",
+        repeatRule: String = "NONE"
+    ): Long = dao.insertTask(
+        ScheduledTaskEntity(
+            title = title,
+            detail = detail,
+            triggerAtMillis = triggerAtMillis,
+            kind = kind,
+            repeatRule = normalizeRepeatRule(repeatRule)
+        )
+    )
+
+    suspend fun getTaskById(id: Long): ScheduledTaskEntity? = dao.getTaskById(id)
+
+    suspend fun updateTaskTrigger(id: Long, triggerAtMillis: Long) =
+        dao.updateTaskTrigger(id, triggerAtMillis)
 
     suspend fun getPendingTasks(): List<ScheduledTaskEntity> = dao.getPendingTasks()
 
@@ -173,6 +195,76 @@ class JarvisRepository(private val dao: JarvisDao) {
 
     suspend fun deleteSkill(id: Long) = dao.deleteSkill(id)
 
+    // Habits
+    suspend fun getAllHabits(): List<HabitEntity> = dao.getAllHabits()
+
+    suspend fun createHabit(name: String, targetPerDay: Int = 1): Long =
+        dao.insertHabit(HabitEntity(name = name.trim(), targetPerDay = targetPerDay.coerceIn(1, 50)))
+
+    suspend fun logHabitCheckIn(habit: HabitEntity, todayIso: String = todayDateString()): HabitEntity {
+        val sameDay = habit.lastCompletedDate == todayIso
+        val yesterday = yesterdayDateString(todayIso)
+        val newDone = if (sameDay) habit.doneToday + 1 else 1
+        val reachedTarget = newDone >= habit.targetPerDay
+        val alreadyCountedToday = sameDay && habit.doneToday >= habit.targetPerDay
+        val newStreak = when {
+            alreadyCountedToday -> habit.streak
+            reachedTarget && habit.lastCompletedDate == yesterday -> habit.streak + 1
+            reachedTarget -> maxOf(1, habit.streak.takeIf { sameDay } ?: 1)
+            else -> habit.streak
+        }
+        val updated = habit.copy(
+            doneToday = newDone,
+            streak = newStreak,
+            lastCompletedDate = todayIso,
+            totalCompletions = habit.totalCompletions + 1
+        )
+        dao.updateHabit(updated)
+        return updated
+    }
+
+    suspend fun deleteHabit(id: Long) = dao.deleteHabit(id)
+
+    // Expenses
+    suspend fun getExpenses(limit: Int = 200): List<ExpenseEntity> = dao.getExpenses(limit)
+
+    suspend fun logExpense(
+        title: String,
+        amount: Double,
+        currency: String = "GBP",
+        category: String = "General",
+        note: String = ""
+    ): Long = dao.insertExpense(
+        ExpenseEntity(
+            title = title.trim(),
+            amount = amount,
+            currency = currency.uppercase(Locale.ROOT).take(4).ifBlank { "GBP" },
+            category = category.trim().ifBlank { "General" },
+            note = note.trim()
+        )
+    )
+
+    suspend fun deleteExpense(id: Long) = dao.deleteExpense(id)
+
+    // Voice Memos
+    suspend fun getVoiceMemos(limit: Int = 100): List<VoiceMemoEntity> = dao.getVoiceMemos(limit)
+
+    suspend fun createVoiceMemo(title: String, filePath: String, durationSec: Int): Long =
+        dao.insertVoiceMemo(VoiceMemoEntity(title = title.trim(), filePath = filePath, durationSec = durationSec))
+
+    suspend fun updateVoiceMemo(memo: VoiceMemoEntity) = dao.updateVoiceMemo(memo)
+
+    suspend fun deleteVoiceMemo(id: Long) = dao.deleteVoiceMemo(id)
+
+    // Place / Wi-Fi Triggers
+    suspend fun getAllPlaceTriggers(): List<PlaceTriggerEntity> = dao.getAllPlaceTriggers()
+
+    suspend fun savePlaceTrigger(trigger: PlaceTriggerEntity): Long = dao.insertPlaceTrigger(trigger)
+
+    suspend fun updatePlaceTrigger(trigger: PlaceTriggerEntity) = dao.updatePlaceTrigger(trigger)
+
+    suspend fun deletePlaceTrigger(id: Long) = dao.deletePlaceTrigger(id)
+
     suspend fun exportArchiveJson(): String {
         val root = JSONObject()
         root.put("exportedAt", System.currentTimeMillis())
@@ -207,6 +299,56 @@ class JarvisRepository(private val dao: JarvisDao) {
                 })
             }
         })
+        root.put("habits", JSONArray().apply {
+            dao.getAllHabits().forEach {
+                put(JSONObject().apply {
+                    put("name", it.name)
+                    put("targetPerDay", it.targetPerDay)
+                    put("doneToday", it.doneToday)
+                    put("streak", it.streak)
+                    put("lastCompletedDate", it.lastCompletedDate)
+                    put("totalCompletions", it.totalCompletions)
+                })
+            }
+        })
+        root.put("expenses", JSONArray().apply {
+            dao.getExpenses(500).forEach {
+                put(JSONObject().apply {
+                    put("title", it.title)
+                    put("amount", it.amount)
+                    put("currency", it.currency)
+                    put("category", it.category)
+                    put("note", it.note)
+                    put("createdAt", it.createdAt)
+                })
+            }
+        })
+        root.put("placeTriggers", JSONArray().apply {
+            dao.getAllPlaceTriggers().forEach {
+                put(JSONObject().apply {
+                    put("name", it.name)
+                    put("triggerType", it.triggerType)
+                    put("wifiSsid", it.wifiSsid)
+                    put("latitude", it.latitude)
+                    put("longitude", it.longitude)
+                    put("radiusMeters", it.radiusMeters)
+                    put("actionMessage", it.actionMessage)
+                    put("protocolName", it.protocolName)
+                    put("enabled", it.enabled)
+                })
+            }
+        })
+        root.put("tasks", JSONArray().apply {
+            dao.getPendingTasks().forEach {
+                put(JSONObject().apply {
+                    put("title", it.title)
+                    put("detail", it.detail)
+                    put("triggerAtMillis", it.triggerAtMillis)
+                    put("kind", it.kind)
+                    put("repeatRule", it.repeatRule)
+                })
+            }
+        })
         root.put("recentLogs", JSONArray().apply {
             dao.getRecentLogs(50).forEach {
                 put(JSONObject().apply {
@@ -220,8 +362,117 @@ class JarvisRepository(private val dao: JarvisDao) {
         return root.toString(2)
     }
 
+    suspend fun importArchiveJson(json: String): Int {
+        val root = JSONObject(json)
+        var count = 0
+        root.optJSONArray("memories")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                saveMemorySmart(
+                    category = o.optString("category", "Fact"),
+                    content = o.optString("content"),
+                    tags = o.optString("tags"),
+                    confirmed = o.optBoolean("confirmed", true),
+                    confidence = o.optDouble("confidence", 1.0).toFloat()
+                )
+                count++
+            }
+        }
+        root.optJSONArray("notes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                createNote(o.optString("title"), o.optString("body"), o.optBoolean("isTask", false))
+                count++
+            }
+        }
+        root.optJSONArray("skills")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                saveSkill(
+                    o.optString("name"),
+                    o.optString("description"),
+                    o.optString("targetPackage"),
+                    o.optJSONArray("steps")?.toString() ?: "[]"
+                )
+                count++
+            }
+        }
+        root.optJSONArray("habits")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                dao.insertHabit(
+                    HabitEntity(
+                        name = o.optString("name"),
+                        targetPerDay = o.optInt("targetPerDay", 1),
+                        doneToday = o.optInt("doneToday", 0),
+                        streak = o.optInt("streak", 0),
+                        lastCompletedDate = o.optString("lastCompletedDate"),
+                        totalCompletions = o.optInt("totalCompletions", 0)
+                    )
+                )
+                count++
+            }
+        }
+        root.optJSONArray("expenses")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                dao.insertExpense(
+                    ExpenseEntity(
+                        title = o.optString("title"),
+                        amount = o.optDouble("amount", 0.0),
+                        currency = o.optString("currency", "GBP"),
+                        category = o.optString("category", "General"),
+                        note = o.optString("note"),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+                count++
+            }
+        }
+        root.optJSONArray("placeTriggers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                dao.insertPlaceTrigger(
+                    PlaceTriggerEntity(
+                        name = o.optString("name"),
+                        triggerType = o.optString("triggerType", "PLACE"),
+                        wifiSsid = o.optString("wifiSsid"),
+                        latitude = o.optDouble("latitude", 0.0),
+                        longitude = o.optDouble("longitude", 0.0),
+                        radiusMeters = o.optInt("radiusMeters", 150),
+                        actionMessage = o.optString("actionMessage"),
+                        protocolName = o.optString("protocolName"),
+                        enabled = o.optBoolean("enabled", true)
+                    )
+                )
+                count++
+            }
+        }
+        return count
+    }
+
     companion object {
         val MEMORY_CATEGORIES = listOf("Fact", "Preference", "Routine", "Contact", "Context")
+
+        fun normalizeRepeatRule(raw: String): String = when (raw.trim().uppercase(Locale.ROOT)) {
+            "DAILY" -> "DAILY"
+            "WEEKLY" -> "WEEKLY"
+            "WEEKDAYS" -> "WEEKDAYS"
+            else -> "NONE"
+        }
+
+        fun todayDateString(): String =
+            java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+
+        fun yesterdayDateString(todayIso: String): String {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val date = runCatching { fmt.parse(todayIso) }.getOrNull() ?: java.util.Date()
+            val cal = java.util.Calendar.getInstance().apply {
+                time = date
+                add(java.util.Calendar.DAY_OF_YEAR, -1)
+            }
+            return fmt.format(cal.time)
+        }
 
         fun normalizeCategory(raw: String): String {
             return MEMORY_CATEGORIES.firstOrNull { it.equals(raw.trim(), ignoreCase = true) } ?: "Fact"

@@ -140,6 +140,165 @@ class GeminiRestClient(
         )
     }
 
+    /**
+     * Streams a generateContent turn via SSE (:streamGenerateContent?alt=sse), emitting text deltas
+     * progressively while still collecting any function calls returned in the stream.
+     */
+    suspend fun streamGenerateTurn(
+        apiKey: String,
+        modelId: String,
+        systemInstruction: String,
+        contents: JSONArray,
+        includeTools: Boolean = true,
+        onTextDelta: (String) -> Unit
+    ): GeminiTurnResult = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext GeminiTurnResult("", emptyList(), null, 0, 0, "Gemini API key not set.")
+        }
+        if (modelId.isBlank()) {
+            return@withContext GeminiTurnResult("", emptyList(), null, 0, 0, "No text model selected. Run model discovery first.")
+        }
+        val payload = JSONObject().apply {
+            if (systemInstruction.isNotBlank()) {
+                put("system_instruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                })
+            }
+            put("contents", contents)
+            if (includeTools) {
+                put("tools", JSONArray().put(
+                    JSONObject().put("function_declarations", JarvisToolDeclarations.buildFunctionDeclarations())
+                ))
+            }
+            put("generationConfig", JSONObject().apply { put("temperature", 0.65) })
+        }
+
+        val start = System.currentTimeMillis()
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey.trim())
+            .header("Accept", "text/event-stream")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val latency = System.currentTimeMillis() - start
+                if (!response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    val errMsg = runCatching {
+                        JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("").ifBlank { "HTTP ${response.code}" }
+                    return@withContext GeminiTurnResult("", emptyList(), null, response.code, latency, errMsg)
+                }
+
+                val source = response.body?.source()
+                    ?: return@withContext GeminiTurnResult("", emptyList(), null, response.code, latency, "Empty stream body")
+                val textSb = StringBuilder()
+                val rawParts = JSONArray()
+                val calls = mutableListOf<ToolCallRequest>()
+
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val chunk = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    val parts = chunk.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts") ?: continue
+                    for (i in 0 until parts.length()) {
+                        val p = parts.optJSONObject(i) ?: continue
+                        rawParts.put(p)
+                        if (p.has("text")) {
+                            val t = p.optString("text", "")
+                            if (t.isNotEmpty()) {
+                                textSb.append(t)
+                                onTextDelta(textSb.toString())
+                            }
+                        }
+                        val fc = p.optJSONObject("functionCall")
+                        if (fc != null) {
+                            calls.add(
+                                ToolCallRequest(
+                                    id = fc.optString("id", ""),
+                                    name = fc.optString("name", ""),
+                                    argsJson = fc.optJSONObject("args")?.toString() ?: "{}"
+                                )
+                            )
+                        }
+                    }
+                }
+                val combinedContent = JSONObject().apply {
+                    put("role", "model")
+                    put("parts", rawParts)
+                }
+                GeminiTurnResult(
+                    text = textSb.toString().trim(),
+                    toolCalls = calls,
+                    rawModelContent = if (rawParts.length() > 0) combinedContent else null,
+                    httpCode = response.code,
+                    latencyMs = System.currentTimeMillis() - start
+                )
+            }
+        } catch (t: Throwable) {
+            GeminiTurnResult("", emptyList(), null, 0, System.currentTimeMillis() - start, t.message ?: "Stream failed")
+        }
+    }
+
+    /**
+     * Analyzes one or more multimodal attachments (photos, rendered PDF pages, extracted text, audio).
+     */
+    suspend fun analyzeMultimodalParts(
+        apiKey: String,
+        modelId: String,
+        systemInstruction: String,
+        prompt: String,
+        inlineParts: List<Pair<String, String>>, // mimeType to base64
+        extraTextContext: String = ""
+    ): GeminiTurnResult = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() || modelId.isBlank()) {
+            return@withContext GeminiTurnResult("", emptyList(), null, 0, 0, "Configure Gemini key & model first.")
+        }
+        val parts = JSONArray().apply {
+            val combined = if (extraTextContext.isNotBlank()) "$prompt\n\nAttached text:\n$extraTextContext" else prompt
+            put(JSONObject().put("text", combined))
+            inlineParts.forEach { (mime, b64) ->
+                put(JSONObject().put("inline_data", JSONObject().apply {
+                    put("mime_type", mime)
+                    put("data", b64)
+                }))
+            }
+        }
+        val payload = JSONObject().apply {
+            if (systemInstruction.isNotBlank()) {
+                put("system_instruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                })
+            }
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", parts)
+            }))
+        }
+        executeGenerateContent(apiKey, modelId, payload)
+    }
+
+    suspend fun transcribeAudioMemo(
+        apiKey: String,
+        modelId: String,
+        audioBase64: String,
+        mimeType: String = "audio/mp4"
+    ): GeminiTurnResult = analyzeMultimodalParts(
+        apiKey = apiKey,
+        modelId = modelId,
+        systemInstruction = "You transcribe voice memos accurately and extract concise summaries and actionable tasks. Respond strictly as JSON: {\"transcript\":\"...\",\"summary\":\"...\",\"actionItems\":[\"...\"]}.",
+        prompt = "Transcribe this audio memo, summarize the key points in 2 sentences, and list clear action items.",
+        inlineParts = listOf(mimeType to audioBase64)
+    )
+
     private fun executeGenerateContent(apiKey: String, modelId: String, payload: JSONObject): GeminiTurnResult {
         val start = System.currentTimeMillis()
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
