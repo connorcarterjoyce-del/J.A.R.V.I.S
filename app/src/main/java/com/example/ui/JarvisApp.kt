@@ -101,6 +101,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     val activeVoiceLabel by viewModel.activeVoiceLabel.collectAsStateWithLifecycle()
     val latestVisionReply by viewModel.latestVisionReply.collectAsStateWithLifecycle()
     val keyTick by viewModel.keyMaskTick.collectAsStateWithLifecycle()
+    val probeResults by viewModel.probeResults.collectAsStateWithLifecycle()
+    val isProbingModels by viewModel.isProbingModels.collectAsStateWithLifecycle()
 
     val permissions = remember(contextSnapshot, runtimeMode, selectedTab) {
         DeviceContextProvider(context).getPermissionsSnapshot()
@@ -111,6 +113,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     val geminiMasked = remember(keyTick) { viewModel.keyStore.maskSecret(SecureKeyStore.SLOT_GEMINI_API_KEY) }
     val haMasked = remember(keyTick) { viewModel.keyStore.maskSecret(SecureKeyStore.SLOT_HOME_ASSISTANT_TOKEN) }
     val elevenMasked = remember(keyTick) { viewModel.keyStore.maskSecret(SecureKeyStore.SLOT_ELEVENLABS_API_KEY) }
+    val backupAiMasked = remember(keyTick) { viewModel.keyStore.maskSecret(SecureKeyStore.SLOT_BACKUP_AI_KEY) }
 
     if (!settings.onboardingComplete) {
         OnboardingScreen(
@@ -303,7 +306,13 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     backupStatus = backupStatus,
                     onExportEncryptedBackup = { viewModel.requestExportEncryptedBackup(it) },
                     onImportEncryptedBackup = { viewModel.requestImportEncryptedBackup(it) },
-                    onRunTriggersNow = { viewModel.runSmartTriggersNow() }
+                    onRunTriggersNow = { viewModel.runSmartTriggersNow() },
+                    probeResults = probeResults,
+                    isProbingModels = isProbingModels,
+                    backupAiKeyMasked = backupAiMasked,
+                    onFindWorkingModel = { viewModel.findWorkingGeminiModel() },
+                    onSaveBackupAiConfig = { url, model, key -> viewModel.saveBackupAiConfig(url, model, key) },
+                    onClearBackupAiKey = { viewModel.clearBackupAiKey() }
                 )
             }
         }

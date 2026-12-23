@@ -134,6 +134,40 @@ class ModelDiscoveryService(
                 .firstOrNull()
         }
 
+        /**
+         * Returns distinct chat-capable fallback model IDs from the user's discovered list
+         * (excluding embeddings, TTS, image/video generators, and live-only models).
+         * Prioritizes Flash-Lite and alternate Flash/Pro tiers so capacity spikes on one
+         * model fail over smoothly to a less congested model.
+         */
+        fun buildTextFallbackOrder(
+            models: List<DiscoveredModel>,
+            primaryId: String,
+            maxCandidates: Int = 5
+        ): List<String> {
+            val excludedTokens = listOf(
+                "embedding", "tts", "imagen", "veo", "aqa", "lyria",
+                "robotics", "computer-use", "deep-research", "native-audio", "live", "audio"
+            )
+            val eligible = models.filter { m ->
+                m.supportsGenerateContent &&
+                    m.id != primaryId &&
+                    excludedTokens.none { token -> m.id.contains(token, ignoreCase = true) }
+            }.sortedWith(
+                compareByDescending<DiscoveredModel> { ModelCapability.LITE in it.capabilities }
+                    .thenByDescending { ModelCapability.FLASH in it.capabilities && !it.id.contains("preview", true) }
+                    .thenByDescending { ModelCapability.FLASH in it.capabilities }
+                    .thenByDescending { ModelCapability.PRO in it.capabilities }
+                    .thenByDescending { it.id }
+            ).map { it.id }
+
+            val ordered = buildList {
+                if (primaryId.isNotBlank()) add(primaryId)
+                addAll(eligible)
+            }.distinct()
+            return ordered.take(maxCandidates.coerceAtLeast(1))
+        }
+
         private fun parseErrorMessage(body: String, code: Int): String {
             return runCatching {
                 JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()

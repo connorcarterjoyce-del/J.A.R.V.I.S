@@ -335,4 +335,54 @@ class JarvisCoreRobolectricTest {
         assertEquals(SpecialistMode.TASK_PLANNING, SpecialistRouter.classify("Log expense coffee 4.50"))
         assertEquals(SpecialistMode.TASK_PLANNING, SpecialistRouter.classify("Show my voice memo list"))
     }
+
+    @Test
+    fun `transient error detection and model fallback order handle high demand spikes`() {
+        assertTrue(com.example.ai.GeminiRestClient.isTransientError(503, ""))
+        assertTrue(com.example.ai.GeminiRestClient.isTransientError(429, "Quota exceeded"))
+        assertTrue(com.example.ai.GeminiRestClient.isTransientError(0, "This model is currently experiencing high demand. Please try again later."))
+        assertFalse(com.example.ai.GeminiRestClient.isTransientError(400, "Invalid JSON payload"))
+
+        val models = listOf(
+            com.example.ai.DiscoveredModel("gemini-3.8-flash", "3.8 Flash", "", true, false, setOf(ModelCapability.FLASH)),
+            com.example.ai.DiscoveredModel("gemini-3.8-flash-lite", "3.8 Flash Lite", "", true, false, setOf(ModelCapability.FLASH, ModelCapability.LITE)),
+            com.example.ai.DiscoveredModel("gemini-3.5-flash", "3.5 Flash", "", true, false, setOf(ModelCapability.FLASH)),
+            com.example.ai.DiscoveredModel("gemini-2.5-pro-preview", "2.5 Pro", "", true, false, setOf(ModelCapability.PRO)),
+            com.example.ai.DiscoveredModel("gemini-tts-preview", "TTS", "", true, false, emptySet()),
+            com.example.ai.DiscoveredModel("gemini-native-audio-live", "Live", "", false, true, setOf(ModelCapability.LIVE))
+        )
+        val order = ModelDiscoveryService.buildTextFallbackOrder(models, "gemini-3.8-flash")
+        assertEquals("gemini-3.8-flash", order[0])
+        assertEquals("gemini-3.8-flash-lite", order[1])
+        assertEquals("gemini-3.5-flash", order[2])
+        assertFalse(order.contains("gemini-tts-preview"))
+        assertFalse(order.contains("gemini-native-audio-live"))
+    }
+
+    @Test
+    fun `morning briefing prompt routes to scheduling and badges stay concise`() {
+        assertEquals(
+            SpecialistMode.SCHEDULING,
+            SpecialistRouter.classify("Call get_morning_briefing_data and deliver a crisp, composed British morning briefing.")
+        )
+        SpecialistMode.values().forEach { mode ->
+            assertTrue("${mode.name} shortBadge too long: ${mode.shortBadge}", mode.shortBadge.length <= 6)
+        }
+    }
+
+    @Test
+    fun `specialist-scoped tool declarations stay compact and valid`() {
+        val full = JarvisToolDeclarations.ALL_TOOL_NAMES.toSet()
+        SpecialistMode.values().forEach { mode ->
+            val decls = JarvisToolDeclarations.buildFunctionDeclarationsForMode(mode)
+            assertTrue("${mode.name} should declare at least 1 tool", decls.length() > 0)
+            for (i in 0 until decls.length()) {
+                val name = decls.getJSONObject(i).getString("name")
+                assertTrue("Unknown tool '$name' in mode ${mode.name}", name in full)
+            }
+        }
+        assertTrue(JarvisToolDeclarations.buildFunctionDeclarationsForMode(SpecialistMode.REASONING).length() <= 10)
+        assertTrue(JarvisToolDeclarations.toolNamesForMode(SpecialistMode.SCHEDULING).contains("get_morning_briefing_data"))
+        assertTrue(JarvisToolDeclarations.toolNamesForMode(SpecialistMode.COMMUNICATIONS).contains("reply_to_notification"))
+    }
 }

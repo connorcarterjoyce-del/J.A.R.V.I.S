@@ -72,6 +72,69 @@ object JarvisToolDeclarations {
         "list_place_triggers"
     )
 
+    /**
+     * Returns only the tools relevant to the active specialist mode so Gemini requests stay
+     * lean (~2-5 KB instead of ~19 KB for all 60 tools), reducing latency and throttling spikes.
+     */
+    fun toolNamesForMode(mode: SpecialistMode): Set<String> = when (mode) {
+        SpecialistMode.REASONING -> setOf(
+            "web_research", "save_memory", "search_memory", "calculate_math",
+            "convert_units", "get_world_clock", "lookup_definition", "get_system_status"
+        )
+        SpecialistMode.RESEARCH -> setOf(
+            "web_research", "fetch_webpage_text", "get_weather_forecast", "currency_convert",
+            "convert_units", "calculate_math", "lookup_definition", "get_world_clock",
+            "find_nearby", "open_url"
+        )
+        SpecialistMode.SCHEDULING -> setOf(
+            "get_morning_briefing_data", "get_evening_summary_data", "get_calendar_events",
+            "create_calendar_event", "set_alarm_or_timer", "schedule_reminder",
+            "get_world_clock", "get_weather_forecast", "get_notifications", "manage_note"
+        )
+        SpecialistMode.COMMUNICATIONS -> setOf(
+            "search_contacts", "initiate_call", "draft_message", "get_notifications",
+            "reply_to_notification", "triage_inbox_notifications", "send_self_notification",
+            "share_content", "copy_to_clipboard"
+        )
+        SpecialistMode.TASK_PLANNING -> setOf(
+            "manage_note", "schedule_reminder", "manage_habit", "log_expense",
+            "get_expense_summary", "list_voice_memos", "save_memory", "search_memory",
+            "calculate_math", "copy_to_clipboard"
+        )
+        SpecialistMode.PERSONAL_MEMORY -> setOf(
+            "save_memory", "search_memory", "recall_screen_history", "list_voice_memos",
+            "manage_note", "save_parking_spot", "recall_parking_spot"
+        )
+        SpecialistMode.SYSTEM_DIAGNOSTICS -> setOf(
+            "get_system_status", "get_storage_and_memory", "open_settings",
+            "read_clipboard", "get_notifications", "send_self_notification", "list_place_triggers"
+        )
+        SpecialistMode.VISUAL_UNDERSTANDING -> setOf(
+            "highlight_target", "read_screen", "tap_element", "recall_screen_history",
+            "copy_to_clipboard", "manage_note", "log_expense", "web_research"
+        )
+        SpecialistMode.PHONE_CONTROL -> setOf(
+            "launch_app", "read_screen", "tap_element", "input_text", "scroll_or_swipe",
+            "global_action", "open_settings", "adjust_brightness", "adjust_volume",
+            "set_flashlight", "media_control", "play_media", "set_ringer_mode", "toggle_dnd",
+            "read_clipboard", "copy_to_clipboard", "share_content", "navigate_to", "find_nearby",
+            "open_url", "save_parking_spot", "recall_parking_spot", "home_assistant_list_entities",
+            "home_assistant_control", "activate_protocol", "replay_skill", "add_place_trigger",
+            "list_place_triggers"
+        )
+    }
+
+    fun buildFunctionDeclarationsForMode(mode: SpecialistMode): JSONArray {
+        val allowed = toolNamesForMode(mode)
+        val all = buildFunctionDeclarations()
+        val filtered = JSONArray()
+        for (i in 0 until all.length()) {
+            val obj = all.optJSONObject(i) ?: continue
+            if (obj.optString("name") in allowed) filtered.put(obj)
+        }
+        return filtered
+    }
+
     fun buildFunctionDeclarations(): JSONArray {
         return JSONArray().apply {
             put(fn("launch_app", "Launch an installed Android app by name or package name.", obj(

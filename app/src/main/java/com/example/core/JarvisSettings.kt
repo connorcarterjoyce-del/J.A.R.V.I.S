@@ -69,12 +69,16 @@ data class JarvisSettings(
     val autoDeskHudOnCharge: Boolean = false,
     val calendarAutoDndEnabled: Boolean = false,
     val streamingEnabled: Boolean = true,
+    val cachedTextModelsCsv: String = "",
+    val backupAiBaseUrl: String = DEFAULT_BACKUP_AI_BASE_URL,
+    val backupAiModelId: String = "",
     val lastBatteryRemarkMs: Long = 0L,
     val lastLateNightRemarkMs: Long = 0L
 ) {
     companion object {
         const val DEFAULT_ELEVENLABS_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
         const val DEFAULT_ELEVENLABS_MODEL = "eleven_turbo_v2_5"
+        const val DEFAULT_BACKUP_AI_BASE_URL = "https://api.groq.com/openai/v1"
     }
 }
 
@@ -126,7 +130,10 @@ class JarvisSettingsStore(private val context: Context) {
             autoDriveProtocolName = p[Keys.AUTO_DRIVE_PROTO] ?: "Driving",
             autoDeskHudOnCharge = p[Keys.AUTO_DESK_ON_CHARGE] ?: false,
             calendarAutoDndEnabled = p[Keys.CALENDAR_AUTO_DND] ?: false,
-            streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true
+            streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true,
+            cachedTextModelsCsv = p[Keys.CACHED_TEXT_MODELS] ?: "",
+            backupAiBaseUrl = p[Keys.BACKUP_AI_BASE_URL] ?: JarvisSettings.DEFAULT_BACKUP_AI_BASE_URL,
+            backupAiModelId = p[Keys.BACKUP_AI_MODEL_ID] ?: ""
         )
     }
 
@@ -177,7 +184,10 @@ class JarvisSettingsStore(private val context: Context) {
                 autoDriveProtocolName = p[Keys.AUTO_DRIVE_PROTO] ?: "Driving",
                 autoDeskHudOnCharge = p[Keys.AUTO_DESK_ON_CHARGE] ?: false,
                 calendarAutoDndEnabled = p[Keys.CALENDAR_AUTO_DND] ?: false,
-                streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true
+                streamingEnabled = p[Keys.STREAMING_ENABLED] ?: true,
+                cachedTextModelsCsv = p[Keys.CACHED_TEXT_MODELS] ?: "",
+                backupAiBaseUrl = p[Keys.BACKUP_AI_BASE_URL] ?: JarvisSettings.DEFAULT_BACKUP_AI_BASE_URL,
+                backupAiModelId = p[Keys.BACKUP_AI_MODEL_ID] ?: ""
             )
             val next = transform(current)
             p[Keys.ONBOARDING_COMPLETE] = next.onboardingComplete
@@ -217,6 +227,9 @@ class JarvisSettingsStore(private val context: Context) {
             p[Keys.AUTO_DESK_ON_CHARGE] = next.autoDeskHudOnCharge
             p[Keys.CALENDAR_AUTO_DND] = next.calendarAutoDndEnabled
             p[Keys.STREAMING_ENABLED] = next.streamingEnabled
+            p[Keys.CACHED_TEXT_MODELS] = next.cachedTextModelsCsv.trim()
+            p[Keys.BACKUP_AI_BASE_URL] = next.backupAiBaseUrl.trim().trimEnd('/')
+            p[Keys.BACKUP_AI_MODEL_ID] = next.backupAiModelId.trim()
         }
     }
 
@@ -258,5 +271,8 @@ class JarvisSettingsStore(private val context: Context) {
         val AUTO_DESK_ON_CHARGE = booleanPreferencesKey("auto_desk_on_charge")
         val CALENDAR_AUTO_DND = booleanPreferencesKey("calendar_auto_dnd")
         val STREAMING_ENABLED = booleanPreferencesKey("streaming_enabled")
+        val CACHED_TEXT_MODELS = stringPreferencesKey("cached_text_models")
+        val BACKUP_AI_BASE_URL = stringPreferencesKey("backup_ai_base_url")
+        val BACKUP_AI_MODEL_ID = stringPreferencesKey("backup_ai_model_id")
     }
 }

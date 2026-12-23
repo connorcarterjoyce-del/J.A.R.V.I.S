@@ -180,7 +180,7 @@ fun CoreScreen(
                         ) {
                             Text("DRIVE", style = MaterialTheme.typography.labelSmall, color = AmberWarning, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
-                        StatusPill(label = activeSpecialist.label.take(10).uppercase(), color = IceCyan, showDot = false)
+                        StatusPill(label = activeSpecialist.shortBadge, color = IceCyan, showDot = false)
                     }
                 }
             }

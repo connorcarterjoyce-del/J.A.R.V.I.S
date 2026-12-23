@@ -81,7 +81,13 @@ fun SystemScreen(
     backupStatus: String = "",
     onExportEncryptedBackup: (String) -> Unit = {},
     onImportEncryptedBackup: (String) -> Unit = {},
-    onRunTriggersNow: () -> Unit = {}
+    onRunTriggersNow: () -> Unit = {},
+    probeResults: List<DiagnosticsResult> = emptyList(),
+    isProbingModels: Boolean = false,
+    backupAiKeyMasked: String = "Not configured",
+    onFindWorkingModel: () -> Unit = {},
+    onSaveBackupAiConfig: (String, String, String) -> Unit = { _, _, _ -> },
+    onClearBackupAiKey: () -> Unit = {}
 ) {
     var geminiInput by remember { mutableStateOf("") }
     var haUrlInput by remember(settings.homeAssistantUrl) { mutableStateOf(settings.homeAssistantUrl) }
@@ -176,11 +182,39 @@ fun SystemScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = onRunDiagnostics,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
-                    modifier = Modifier.fillMaxWidth().testTag("run_diagnostics_btn")
-                ) { Text("RUN CONNECTION DIAGNOSTICS", style = MaterialTheme.typography.labelLarge) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onFindWorkingModel,
+                        enabled = !isProbingModels,
+                        border = BorderStroke(1.dp, EmeraldVerified),
+                        modifier = Modifier.weight(1f).testTag("find_working_model_btn")
+                    ) {
+                        Text(if (isProbingModels) "PROBING..." else "FIND WORKING MODEL", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified)
+                    }
+                    Button(
+                        onClick = onRunDiagnostics,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f).testTag("run_diagnostics_btn")
+                    ) { Text("DIAGNOSTICS", style = MaterialTheme.typography.labelSmall) }
+                }
+
+                if (probeResults.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    probeResults.forEach { p ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(p.modelId, style = MaterialTheme.typography.labelSmall, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                            StatusPill(
+                                label = if (p.success) "OK ${p.latencyMs}ms" else "HTTP ${p.httpCode}",
+                                color = if (p.success) EmeraldVerified else CrimsonAlert,
+                                showDot = false
+                            )
+                        }
+                    }
+                }
 
                 diagnostics?.let { d ->
                     Spacer(Modifier.height(8.dp))
@@ -194,6 +228,60 @@ fun SystemScreen(
                         color = if (d.success) TextPrimary else CrimsonAlert,
                         modifier = Modifier.padding(top = 4.dp)
                     )
+                }
+            }
+        }
+
+        // Optional Backup AI Failover (OpenAI-compatible)
+        item(key = "backup_ai_failover") {
+            var backupUrl by remember(settings.backupAiBaseUrl) { mutableStateOf(settings.backupAiBaseUrl) }
+            var backupModel by remember(settings.backupAiModelId) { mutableStateOf(settings.backupAiModelId) }
+            var backupKey by remember { mutableStateOf("") }
+            GlassHudCard(modifier = Modifier.widthIn(max = 760.dp)) {
+                Text("Backup AI Failover (Optional)", style = MaterialTheme.typography.titleMedium, color = IceCyan)
+                Text(
+                    "If all Gemini models return HTTP 503/429, Jarvis automatically fails over to any OpenAI-compatible API you configure (e.g., Groq, OpenRouter, OpenAI).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Text("Backup Key: $backupAiKeyMasked", style = MaterialTheme.typography.labelSmall, color = EmeraldVerified, modifier = Modifier.padding(top = 6.dp))
+                OutlinedTextField(
+                    value = backupUrl,
+                    onValueChange = { backupUrl = it },
+                    label = { Text("Base URL (e.g. https://api.groq.com/openai/v1)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("backup_ai_url_input")
+                )
+                OutlinedTextField(
+                    value = backupModel,
+                    onValueChange = { backupModel = it },
+                    label = { Text("Model ID (e.g. llama-3.3-70b-versatile)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("backup_ai_model_input")
+                )
+                OutlinedTextField(
+                    value = backupKey,
+                    onValueChange = { backupKey = it },
+                    label = { Text("Backup API Key (stored encrypted)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("backup_ai_key_input")
+                )
+                Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveBackupAiConfig(backupUrl, backupModel, backupKey)
+                            backupKey = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = OledBlack),
+                        modifier = Modifier.weight(1f).testTag("save_backup_ai_btn")
+                    ) { Text("SAVE BACKUP", style = MaterialTheme.typography.labelSmall) }
+                    OutlinedButton(
+                        onClick = onClearBackupAiKey,
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
+                        modifier = Modifier.weight(1f).testTag("clear_backup_ai_btn")
+                    ) { Text("CLEAR KEY", style = MaterialTheme.typography.labelSmall, color = CrimsonAlert) }
                 }
             }
         }

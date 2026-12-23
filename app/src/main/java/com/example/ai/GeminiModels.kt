@@ -27,41 +27,50 @@ data class DiagnosticsResult(
     val errorDetail: String = ""
 )
 
-enum class SpecialistMode(val label: String, val guidance: String) {
+enum class SpecialistMode(val label: String, val shortBadge: String, val guidance: String) {
     REASONING(
         "Reasoning",
+        "LOGIC",
         "Analyse carefully, break down trade-offs, and respond with crisp logic and calm precision."
     ),
     RESEARCH(
         "Research",
+        "SEARCH",
         "Prefer web_research for current facts, news, weather, prices, and external verification. Cite sources succinctly."
     ),
     PHONE_CONTROL(
         "Phone Control",
+        "PHONE",
         "Use native Android tools first, then Accessibility actions (read_screen, tap_element, input_text, scroll_or_swipe) verifying each step."
     ),
     PERSONAL_MEMORY(
         "Personal Memory",
+        "MEMORY",
         "Check search_memory or save_memory for preferences, routines, facts, and contacts. Mention whether a memory is confirmed or inferred."
     ),
     COMMUNICATIONS(
         "Communications",
+        "COMMS",
         "Draft or prepare messages/calls carefully. Respect confirmation gates before sending messages or placing direct calls."
     ),
     TASK_PLANNING(
         "Task Planning",
+        "TASKS",
         "Structure work into actionable notes/tasks with manage_note or schedule_reminder. Keep plans pragmatic."
     ),
     SCHEDULING(
         "Scheduling",
+        "SCHED",
         "Check calendar events for overlaps/conflicts before creating events or scheduling reminders."
     ),
     SYSTEM_DIAGNOSTICS(
         "System Diagnostics",
+        "SYSTEM",
         "Inspect get_system_status to report exact battery, network, Bluetooth, permission, model, and memory status honestly."
     ),
     VISUAL_UNDERSTANDING(
         "Visual Understanding",
+        "VISION",
         "Describe live camera or screen observations concisely, highlighting key details, text, errors, or UI affordances."
     )
 }

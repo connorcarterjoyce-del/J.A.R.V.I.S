@@ -1,6 +1,7 @@
 package com.example.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -8,6 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class GeminiTurnResult(
@@ -16,7 +18,8 @@ data class GeminiTurnResult(
     val rawModelContent: JSONObject?,
     val httpCode: Int,
     val latencyMs: Long,
-    val error: String? = null
+    val error: String? = null,
+    val usedModelId: String = ""
 )
 
 class GeminiRestClient(
@@ -33,7 +36,9 @@ class GeminiRestClient(
         modelId: String,
         systemInstruction: String,
         contents: JSONArray,
-        includeTools: Boolean = true
+        includeTools: Boolean = true,
+        fallbackModelIds: List<String> = emptyList(),
+        toolMode: SpecialistMode? = null
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext GeminiTurnResult("", emptyList(), null, 0, 0, "Gemini API key not set.")
@@ -49,15 +54,18 @@ class GeminiRestClient(
             }
             put("contents", contents)
             if (includeTools) {
-                put("tools", JSONArray().put(
-                    JSONObject().put("function_declarations", JarvisToolDeclarations.buildFunctionDeclarations())
-                ))
+                val decls = if (toolMode != null) {
+                    JarvisToolDeclarations.buildFunctionDeclarationsForMode(toolMode)
+                } else {
+                    JarvisToolDeclarations.buildFunctionDeclarations()
+                }
+                put("tools", JSONArray().put(JSONObject().put("function_declarations", decls)))
             }
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.65)
             })
         }
-        executeGenerateContent(apiKey, modelId, payload)
+        executeWithRetryAndFallback(apiKey, modelId, fallbackModelIds, payload)
     }
 
     /**
@@ -92,7 +100,8 @@ class GeminiRestClient(
         modelId: String,
         systemInstruction: String,
         prompt: String,
-        jpegBase64: String
+        jpegBase64: String,
+        fallbackModelIds: List<String> = emptyList()
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             if (systemInstruction.isNotBlank()) {
@@ -111,7 +120,7 @@ class GeminiRestClient(
                 })
             }))
         }
-        executeGenerateContent(apiKey, modelId, payload)
+        executeWithRetryAndFallback(apiKey, modelId, fallbackModelIds, payload)
     }
 
     suspend fun runDiagnostics(apiKey: String, modelId: String): DiagnosticsResult = withContext(Dispatchers.IO) {
@@ -141,6 +150,28 @@ class GeminiRestClient(
     }
 
     /**
+     * Quickly pings a model with a minimal no-tool prompt to check real-time availability.
+     */
+    suspend fun pingModel(apiKey: String, modelId: String): DiagnosticsResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", "OK")))
+            }))
+            put("generationConfig", JSONObject().put("maxOutputTokens", 4))
+        }
+        val res = executeGenerateContent(apiKey, modelId, payload)
+        DiagnosticsResult(
+            modelId = modelId,
+            httpCode = res.httpCode,
+            latencyMs = res.latencyMs,
+            success = res.error == null && res.httpCode in 200..299,
+            sampleResponse = res.text.take(60),
+            errorDetail = res.error.orEmpty()
+        )
+    }
+
+    /**
      * Streams a generateContent turn via SSE (:streamGenerateContent?alt=sse), emitting text deltas
      * progressively while still collecting any function calls returned in the stream.
      */
@@ -150,6 +181,9 @@ class GeminiRestClient(
         systemInstruction: String,
         contents: JSONArray,
         includeTools: Boolean = true,
+        fallbackModelIds: List<String> = emptyList(),
+        toolMode: SpecialistMode? = null,
+        onModelFallback: (String, String) -> Unit = { _, _ -> },
         onTextDelta: (String) -> Unit
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
@@ -166,13 +200,57 @@ class GeminiRestClient(
             }
             put("contents", contents)
             if (includeTools) {
-                put("tools", JSONArray().put(
-                    JSONObject().put("function_declarations", JarvisToolDeclarations.buildFunctionDeclarations())
-                ))
+                val decls = if (toolMode != null) {
+                    JarvisToolDeclarations.buildFunctionDeclarationsForMode(toolMode)
+                } else {
+                    JarvisToolDeclarations.buildFunctionDeclarations()
+                }
+                put("tools", JSONArray().put(JSONObject().put("function_declarations", decls)))
             }
             put("generationConfig", JSONObject().apply { put("temperature", 0.65) })
         }
 
+        val streamRes = executeStreamOnce(apiKey, modelId, payload, onTextDelta)
+        if (streamRes.error == null) return@withContext streamRes
+        // Only retry/fallback when transient and nothing was already streamed to the user
+        if (!isTransientError(streamRes.httpCode, streamRes.error)) {
+            return@withContext streamRes
+        }
+
+        // Fall back to non-streaming REST with short backoff across discovered model candidates
+        delay(650)
+        onModelFallback(modelId, "retrying via REST")
+        val candidates = (listOf(modelId) + fallbackModelIds.filter { it.isNotBlank() && it != modelId }).distinct()
+        val triedErrors = mutableListOf<String>("$modelId (stream HTTP ${streamRes.httpCode})")
+        var lastResult = streamRes
+
+        for ((idx, candidate) in candidates.withIndex()) {
+            if (idx > 0) {
+                onModelFallback(candidate, "falling back after HTTP ${lastResult.httpCode}")
+                delay(450)
+            }
+            val restRes = executeGenerateContent(apiKey, candidate, payload)
+            if (restRes.error == null) {
+                if (restRes.text.isNotBlank()) onTextDelta(restRes.text)
+                return@withContext restRes
+            }
+            lastResult = restRes
+            triedErrors.add("$candidate (HTTP ${restRes.httpCode})")
+            if (!isTransientError(restRes.httpCode, restRes.error)) {
+                return@withContext restRes
+            }
+        }
+        lastResult.copy(
+            error = buildExhaustedErrorMessage(lastResult.httpCode, lastResult.error, triedErrors)
+        )
+    }
+
+    private fun executeStreamOnce(
+        apiKey: String,
+        modelId: String,
+        payload: JSONObject,
+        onTextDelta: (String) -> Unit
+    ): GeminiTurnResult {
         val start = System.currentTimeMillis()
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
         val request = Request.Builder()
@@ -182,7 +260,7 @@ class GeminiRestClient(
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        try {
+        return try {
             client.newCall(request).execute().use { response ->
                 val latency = System.currentTimeMillis() - start
                 if (!response.isSuccessful) {
@@ -190,11 +268,11 @@ class GeminiRestClient(
                     val errMsg = runCatching {
                         JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("").ifBlank { "HTTP ${response.code}" }
-                    return@withContext GeminiTurnResult("", emptyList(), null, response.code, latency, errMsg)
+                    return GeminiTurnResult("", emptyList(), null, response.code, latency, errMsg, modelId)
                 }
 
                 val source = response.body?.source()
-                    ?: return@withContext GeminiTurnResult("", emptyList(), null, response.code, latency, "Empty stream body")
+                    ?: return GeminiTurnResult("", emptyList(), null, response.code, latency, "Empty stream body", modelId)
                 val textSb = StringBuilder()
                 val rawParts = JSONArray()
                 val calls = mutableListOf<ToolCallRequest>()
@@ -240,11 +318,12 @@ class GeminiRestClient(
                     toolCalls = calls,
                     rawModelContent = if (rawParts.length() > 0) combinedContent else null,
                     httpCode = response.code,
-                    latencyMs = System.currentTimeMillis() - start
+                    latencyMs = System.currentTimeMillis() - start,
+                    usedModelId = modelId
                 )
             }
         } catch (t: Throwable) {
-            GeminiTurnResult("", emptyList(), null, 0, System.currentTimeMillis() - start, t.message ?: "Stream failed")
+            GeminiTurnResult("", emptyList(), null, 0, System.currentTimeMillis() - start, t.message ?: "Stream failed", modelId)
         }
     }
 
@@ -257,7 +336,8 @@ class GeminiRestClient(
         systemInstruction: String,
         prompt: String,
         inlineParts: List<Pair<String, String>>, // mimeType to base64
-        extraTextContext: String = ""
+        extraTextContext: String = "",
+        fallbackModelIds: List<String> = emptyList()
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || modelId.isBlank()) {
             return@withContext GeminiTurnResult("", emptyList(), null, 0, 0, "Configure Gemini key & model first.")
@@ -283,7 +363,7 @@ class GeminiRestClient(
                 put("parts", parts)
             }))
         }
-        executeGenerateContent(apiKey, modelId, payload)
+        executeWithRetryAndFallback(apiKey, modelId, fallbackModelIds, payload)
     }
 
     suspend fun transcribeAudioMemo(
@@ -298,6 +378,39 @@ class GeminiRestClient(
         prompt = "Transcribe this audio memo, summarize the key points in 2 sentences, and list clear action items.",
         inlineParts = listOf(mimeType to audioBase64)
     )
+
+    private suspend fun executeWithRetryAndFallback(
+        apiKey: String,
+        primaryModelId: String,
+        fallbackModelIds: List<String>,
+        payload: JSONObject
+    ): GeminiTurnResult {
+        val candidates = (listOf(primaryModelId) + fallbackModelIds.filter { it.isNotBlank() && it != primaryModelId }).distinct()
+        val tried = mutableListOf<String>()
+        var lastResult = GeminiTurnResult("", emptyList(), null, 0, 0, "No model candidates available.")
+
+        for ((idx, candidate) in candidates.withIndex()) {
+            val res = executeGenerateContent(apiKey, candidate, payload)
+            if (res.error == null) return res
+            lastResult = res
+            tried.add("$candidate (HTTP ${res.httpCode})")
+            if (!isTransientError(res.httpCode, res.error)) return res
+
+            // Give the primary model one quick retry before moving down the fallback chain
+            if (idx == 0) {
+                delay(750)
+                val retry = executeGenerateContent(apiKey, candidate, payload)
+                if (retry.error == null) return retry
+                lastResult = retry
+                tried.add("$candidate retry (HTTP ${retry.httpCode})")
+                if (!isTransientError(retry.httpCode, retry.error)) return retry
+            }
+            if (idx < candidates.lastIndex) delay(450)
+        }
+        return lastResult.copy(
+            error = buildExhaustedErrorMessage(lastResult.httpCode, lastResult.error, tried)
+        )
+    }
 
     private fun executeGenerateContent(apiKey: String, modelId: String, payload: JSONObject): GeminiTurnResult {
         val start = System.currentTimeMillis()
@@ -315,12 +428,29 @@ class GeminiRestClient(
                     val errMsg = runCatching {
                         JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("").ifBlank { "HTTP ${response.code}" }
-                    return GeminiTurnResult("", emptyList(), null, response.code, latency, errMsg)
+                    return GeminiTurnResult("", emptyList(), null, response.code, latency, errMsg, modelId)
                 }
-                parseCandidate(body, response.code, latency)
+                parseCandidate(body, response.code, latency).copy(usedModelId = modelId)
             }
         } catch (t: Throwable) {
-            GeminiTurnResult("", emptyList(), null, 0, System.currentTimeMillis() - start, t.message ?: "Request failed")
+            GeminiTurnResult("", emptyList(), null, 0, System.currentTimeMillis() - start, t.message ?: "Request failed", modelId)
+        }
+    }
+
+    companion object {
+        fun isTransientError(httpCode: Int, error: String?): Boolean {
+            if (httpCode in setOf(429, 500, 502, 503, 504)) return true
+            val msg = error.orEmpty().lowercase(Locale.ROOT)
+            return listOf(
+                "high demand", "overloaded", "unavailable", "resource exhausted",
+                "rate limit", "quota", "try again later", "deadline", "temporarily"
+            ).any { msg.contains(it) }
+        }
+
+        private fun buildExhaustedErrorMessage(httpCode: Int, rawError: String?, tried: List<String>): String {
+            val base = rawError.orEmpty().ifBlank { "HTTP $httpCode" }
+            val uniqueModels = tried.joinToString(", ")
+            return "$base [Tried: $uniqueModels]. Google's servers are temporarily overloaded — please wait a minute and tap retry, or pick a Flash-Lite model in System."
         }
     }
 

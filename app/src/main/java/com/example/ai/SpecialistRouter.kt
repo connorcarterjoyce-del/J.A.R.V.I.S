@@ -39,21 +39,21 @@ object SpecialistRouter {
 
         if (containsAny(
                 text,
-                "text ", "send message", "whatsapp", "email ", "mail ", "call ", "phone ",
-                "dial ", "reply to", "message ", "draft a message", "contact ", "triage", "inbox"
-            )
-        ) {
-            return SpecialistMode.COMMUNICATIONS
-        }
-
-        if (containsAny(
-                text,
                 "calendar", "schedule", "meeting", "appointment", "alarm", "timer",
                 "remind me", "reminder", "morning briefing", "evening summary", "briefing",
                 "conflict", "free tomorrow", "wake me", "world clock", "time in "
             )
         ) {
             return SpecialistMode.SCHEDULING
+        }
+
+        if (containsAny(
+                text,
+                "text ", "send message", "whatsapp", "email ", "mail ", "phone ",
+                "dial ", "reply to", "message ", "draft a message", "contact ", "triage", "inbox"
+            ) || (text.contains("call ") && !text.contains("call get_"))
+        ) {
+            return SpecialistMode.COMMUNICATIONS
         }
 
         if (containsAny(

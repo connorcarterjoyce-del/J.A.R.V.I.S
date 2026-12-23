@@ -105,5 +105,6 @@ class SecureKeyStore(context: Context) {
         const val SLOT_GEMINI_API_KEY = "gemini_api_key"
         const val SLOT_HOME_ASSISTANT_TOKEN = "home_assistant_token"
         const val SLOT_ELEVENLABS_API_KEY = "elevenlabs_api_key"
+        const val SLOT_BACKUP_AI_KEY = "backup_ai_api_key"
     }
 }

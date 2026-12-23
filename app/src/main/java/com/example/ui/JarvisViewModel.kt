@@ -91,6 +91,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val contextProvider = DeviceContextProvider(ctx)
     private val discoveryService = ModelDiscoveryService()
     private val geminiRest = GeminiRestClient()
+    private val backupAi = com.example.ai.BackupAiClient()
     private val homeAssistant = HomeAssistantClient()
     private val ducking = AudioDuckingController(ctx)
     private val sfx = JarvisSoundEffects(ctx)
@@ -160,6 +161,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val _diagnostics = MutableStateFlow<DiagnosticsResult?>(null)
     val diagnostics: StateFlow<DiagnosticsResult?> = _diagnostics.asStateFlow()
 
+    private val _probeResults = MutableStateFlow<List<DiagnosticsResult>>(emptyList())
+    val probeResults: StateFlow<List<DiagnosticsResult>> = _probeResults.asStateFlow()
+
+    private val _isProbingModels = MutableStateFlow(false)
+    val isProbingModels: StateFlow<Boolean> = _isProbingModels.asStateFlow()
+
     private val _haStatus = MutableStateFlow("")
     val haStatus: StateFlow<String> = _haStatus.asStateFlow()
 
@@ -194,7 +201,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var activeConversationId: Long? = null
     private var conversationHistoryJson = JSONArray()
     private var activeLoopJob: Job? = null
+    private var lastFailedCommand: String? = null
     private val pendingConfirmations = mutableMapOf<String, CompletableDeferred<Boolean>>()
+
+    private fun currentTextFallbacks(primaryId: String): List<String> {
+        val discovered = ModelDiscoveryService.buildTextFallbackOrder(
+            models = _discoveredModels.value,
+            primaryId = primaryId,
+            maxCandidates = 8
+        )
+        val cached = settings.value.cachedTextModelsCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return (discovered + cached)
+            .distinct()
+            .filter { it != primaryId }
+            .take(7)
+    }
 
     private val actionExecutor = DeviceActionExecutor(
         context = ctx,
@@ -347,6 +371,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         updateSettings { it.copy(elevenLabsVoiceId = voiceId.trim()) }
     }
 
+    fun saveBackupAiConfig(baseUrl: String, modelId: String, apiKey: String) {
+        if (apiKey.isNotBlank()) keyStore.putSecret(SecureKeyStore.SLOT_BACKUP_AI_KEY, apiKey)
+        _keyMaskTick.value++
+        updateSettings {
+            it.copy(
+                backupAiBaseUrl = baseUrl.trim().trimEnd('/').ifBlank { JarvisSettings.DEFAULT_BACKUP_AI_BASE_URL },
+                backupAiModelId = modelId.trim()
+            )
+        }
+        _effects.tryEmit(UiEffect.Toast("Backup AI failover settings saved."))
+    }
+
+    fun clearBackupAiKey() {
+        keyStore.putSecret(SecureKeyStore.SLOT_BACKUP_AI_KEY, "")
+        _keyMaskTick.value++
+        _effects.tryEmit(UiEffect.Toast("Backup AI key cleared."))
+    }
+
     fun discoverModels() {
         viewModelScope.launch {
             val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
@@ -359,18 +401,66 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             _discoveredModels.value = resp.models
             val textRec = ModelDiscoveryService.pickRecommendedTextModel(resp.models)
             val liveRec = ModelDiscoveryService.pickRecommendedLiveModel(resp.models)
+            val cachedOrder = ModelDiscoveryService.buildTextFallbackOrder(
+                resp.models,
+                textRec?.id.orEmpty(),
+                maxCandidates = 12
+            ).joinToString(",")
             val current = settingsStore.settingsFlow.first()
             settingsStore.update { s ->
                 s.copy(
                     preferredTextModelId = s.preferredTextModelId.takeIf { id -> resp.models.any { it.id == id && it.supportsGenerateContent } }
                         ?: textRec?.id.orEmpty(),
                     preferredLiveModelId = s.preferredLiveModelId.takeIf { id -> resp.models.any { it.id == id && it.supportsLive } }
-                        ?: liveRec?.id.orEmpty()
+                        ?: liveRec?.id.orEmpty(),
+                    cachedTextModelsCsv = cachedOrder
                 )
             }
             val liveCount = resp.models.count { it.supportsLive }
             _discoveryStatus.value = "Discovered ${resp.models.size} models ($liveCount LIVE) in ${resp.latencyMs}ms (HTTP ${resp.httpCode})."
             if (current.preferredTextModelId.isBlank() && textRec != null) sfx.playVerifiedChime()
+        }
+    }
+
+    fun findWorkingGeminiModel() {
+        viewModelScope.launch {
+            val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
+            if (key.isBlank()) {
+                _discoveryStatus.value = "Save a Gemini API key first."
+                return@launch
+            }
+            val primary = settings.value.preferredTextModelId
+            val candidates = (listOf(primary) + currentTextFallbacks(primary))
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(8)
+            if (candidates.isEmpty()) {
+                _discoveryStatus.value = "Run DISCOVER MODELS first."
+                return@launch
+            }
+            _isProbingModels.value = true
+            _probeResults.value = emptyList()
+            _discoveryStatus.value = "Probing ${candidates.size} models..."
+            val results = mutableListOf<DiagnosticsResult>()
+            var winner: DiagnosticsResult? = null
+            for (model in candidates) {
+                val res = geminiRest.pingModel(key, model)
+                results.add(res)
+                _probeResults.value = results.toList()
+                if (res.success && winner == null) {
+                    winner = res
+                    updateSettings { it.copy(preferredTextModelId = model) }
+                    _diagnostics.value = res
+                    _discoveryStatus.value = "Selected healthy model: $model (HTTP ${res.httpCode}, ${res.latencyMs}ms)."
+                    sfx.playVerifiedChime()
+                    break
+                }
+            }
+            if (winner == null) {
+                _discoveryStatus.value = "All ${results.size} probed Gemini models are currently unavailable/throttled (check statuses below)."
+                sfx.playAlertTone()
+            }
+            _isProbingModels.value = false
         }
     }
 
@@ -460,7 +550,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val model = settings.value.preferredTextModelId
             _latestVisionReply.value = "Analysing snapshot..."
             val sysPrompt = JarvisPromptBuilder.buildSystemPrompt(settings.value, SpecialistMode.VISUAL_UNDERSTANDING)
-            val res = geminiRest.analyzeImageSnapshot(key, model, sysPrompt, prompt, jpegBase64)
+            val res = geminiRest.analyzeImageSnapshot(
+                apiKey = key,
+                modelId = model,
+                systemInstruction = sysPrompt,
+                prompt = prompt,
+                jpegBase64 = jpegBase64,
+                fallbackModelIds = currentTextFallbacks(model)
+            )
             val text = if (res.error == null) PronunciationSanitizer.sanitizeForSpeech(res.text) else "Vision error: ${res.error}"
             _latestVisionReply.value = text
             appendTranscript("user", "[Snapshot] $prompt", SpecialistMode.VISUAL_UNDERSTANDING)
@@ -502,9 +599,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
      * 3. Streams Gemini replies word-by-word when streaming is enabled
      */
     fun sendCommand(userText: String, speakReply: Boolean = true, autoListenAfter: Boolean = false) {
-        val trimmed = userText.trim()
+        val rawTrimmed = userText.trim()
         val attachment = _pendingAttachment.value
-        if (trimmed.isEmpty() && attachment == null) return
+        if (rawTrimmed.isEmpty() && attachment == null) return
+        val retryRequested = attachment == null &&
+            rawTrimmed.lowercase(java.util.Locale.ROOT) in setOf("try again", "retry", "again") &&
+            !lastFailedCommand.isNullOrBlank()
+        val trimmed = if (retryRequested) lastFailedCommand!!.also { lastFailedCommand = null } else rawTrimmed
         val effectiveText = trimmed.ifBlank { "Summarize and extract key facts/action items from this attachment." }
         val key = keyStore.getSecret(SecureKeyStore.SLOT_GEMINI_API_KEY)
         val modelId = settings.value.preferredTextModelId
@@ -532,7 +633,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     systemInstruction = sysPrompt,
                     prompt = effectiveText,
                     inlineParts = attachment.inlineParts,
-                    extraTextContext = attachment.textContent
+                    extraTextContext = attachment.textContent,
+                    fallbackModelIds = currentTextFallbacks(modelId)
                 )
                 val reply = if (res.error == null) {
                     PronunciationSanitizer.sanitizeForSpeech(res.text.ifBlank { "Done, Sir." })
@@ -647,8 +749,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 JarvisAppStateBus.setMode(JarvisRuntimeMode.EXECUTING, "STEP $stepIdx/$maxSteps")
 
-                val turn = if (settings.value.streamingEnabled) {
-                    geminiRest.streamGenerateTurn(key, modelId, systemPrompt, conversationHistoryJson, includeTools = true) { partial ->
+                val fallbacks = currentTextFallbacks(modelId)
+                var turn = if (settings.value.streamingEnabled) {
+                    geminiRest.streamGenerateTurn(
+                        apiKey = key,
+                        modelId = modelId,
+                        systemInstruction = systemPrompt,
+                        contents = conversationHistoryJson,
+                        includeTools = true,
+                        fallbackModelIds = fallbacks,
+                        toolMode = mode,
+                        onModelFallback = { candidate, reason ->
+                            pushStep(stepIdx, "ADAPT", "$candidate: $reason", "WARN")
+                        }
+                    ) { partial ->
                         val cleaned = PronunciationSanitizer.sanitizeForSpeech(partial)
                         if (cleaned.isNotBlank()) {
                             val id = streamingBubbleId ?: System.nanoTime().also { streamingBubbleId = it }
@@ -659,15 +773,61 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 } else {
-                    geminiRest.generateTurn(key, modelId, systemPrompt, conversationHistoryJson, includeTools = true)
+                    geminiRest.generateTurn(
+                        apiKey = key,
+                        modelId = modelId,
+                        systemInstruction = systemPrompt,
+                        contents = conversationHistoryJson,
+                        includeTools = true,
+                        fallbackModelIds = fallbacks,
+                        toolMode = mode
+                    )
+                }
+
+                // Optional OpenAI-compatible Backup AI failover when all Gemini models return transient 429/503 outages
+                if (turn.error != null && GeminiRestClient.isTransientError(turn.httpCode, turn.error)) {
+                    val backupKey = keyStore.getSecret(SecureKeyStore.SLOT_BACKUP_AI_KEY)
+                    val backupModel = settings.value.backupAiModelId
+                    val backupUrl = settings.value.backupAiBaseUrl
+                    if (backupKey.isNotBlank() && backupModel.isNotBlank()) {
+                        pushStep(stepIdx, "ADAPT", "Gemini overloaded — failing over to backup ($backupModel)", "WARN")
+                        val backupTurn = backupAi.chatCompletion(
+                            baseUrl = backupUrl,
+                            apiKey = backupKey,
+                            modelId = backupModel,
+                            systemInstruction = systemPrompt,
+                            geminiContents = conversationHistoryJson
+                        )
+                        if (backupTurn.error == null) {
+                            turn = backupTurn
+                        } else {
+                            pushStep(stepIdx, "ADAPT", "Backup failed: ${backupTurn.error}", "ERROR")
+                        }
+                    }
                 }
 
                 if (turn.error != null) {
+                    lastFailedCommand = effectiveText
                     pushStep(stepIdx, "ADAPT", "Error: ${turn.error}", "ERROR")
                     sfx.playAlertTone()
-                    finalReply = "I encountered an error reaching the Gemini core: ${turn.error}"
-                    JarvisAppStateBus.setMode(JarvisRuntimeMode.ERROR, "ERROR")
+                    val isBriefingReq = effectiveText.contains("get_morning_briefing_data") || effectiveText.contains("get_evening_summary_data")
+                    finalReply = if (isBriefingReq && GeminiRestClient.isTransientError(turn.httpCode, turn.error)) {
+                        buildLocalBriefingFallback(
+                            kind = if (effectiveText.contains("get_evening_summary_data")) "EVENING" else "MORNING",
+                            ctxSnap = ctxSnap
+                        )
+                    } else {
+                        "I encountered an error reaching the Gemini core: ${turn.error}"
+                    }
+                    JarvisAppStateBus.setMode(
+                        if (isBriefingReq && GeminiRestClient.isTransientError(turn.httpCode, turn.error)) JarvisRuntimeMode.STANDBY else JarvisRuntimeMode.ERROR,
+                        if (isBriefingReq && GeminiRestClient.isTransientError(turn.httpCode, turn.error)) "LOCAL BRIEF" else "ERROR"
+                    )
                     break
+                }
+                lastFailedCommand = null
+                if (turn.usedModelId.isNotBlank() && turn.usedModelId != modelId) {
+                    pushStep(stepIdx, "ADAPT", "Answered by backup model ${turn.usedModelId}", "OK")
                 }
 
                 turn.rawModelContent?.let { conversationHistoryJson.put(it) }
@@ -743,6 +903,36 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             "Call get_morning_briefing_data and deliver a crisp, composed British morning briefing including weather, calendar, alerts, and headlines. End with one short conversational follow-up question."
         }
         sendCommand(prompt, speakReply = true, autoListenAfter = true)
+    }
+
+    private suspend fun buildLocalBriefingFallback(kind: String, ctxSnap: DeviceContextSnapshot): String {
+        val label = if (kind.equals("EVENING", true)) "evening summary" else "morning briefing"
+        val sb = StringBuilder()
+        sb.append("Gemini servers are temporarily overloaded right now, Sir, so here is your live local $label.\n")
+        if (ctxSnap.batteryPercent >= 0) {
+            sb.append("• Battery: ${ctxSnap.batteryPercent}%${if (ctxSnap.isCharging) " (charging)" else ""} • ${ctxSnap.networkSummary}.\n")
+        }
+        ctxSnap.weather?.let { w ->
+            sb.append("• Weather (${w.locationName}): ${"%.1f".format(java.util.Locale.US, w.temperatureC)}°C, ${w.condition}, wind ${"%.0f".format(java.util.Locale.US, w.windKmh)} km/h.\n")
+        }
+        val evs = ctxSnap.upcomingEvents.take(4)
+        if (evs.isNotEmpty()) {
+            val fmt = java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault())
+            sb.append("• Calendar: ${evs.joinToString("; ") { "${fmt.format(java.util.Date(it.startMs))} ${it.title}" }}.\n")
+        } else {
+            sb.append("• Calendar: No upcoming events found.\n")
+        }
+        val openTasks = repository.tasks.first().filter { !it.completed }.take(4)
+        if (openTasks.isNotEmpty()) {
+            sb.append("• Reminders: ${openTasks.joinToString("; ") { it.title }}.\n")
+        }
+        val alerts = repository.getRecentNotifications(3)
+        if (alerts.isNotEmpty()) {
+            sb.append("• Alerts: ${alerts.joinToString("; ") { "${it.appLabel} (${it.title})" }}.")
+        } else {
+            sb.append("• Alerts: Inbox clear.")
+        }
+        return sb.toString().trim()
     }
 
     fun runProtocol(protocol: JarvisProtocol) {
